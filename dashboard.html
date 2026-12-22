@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>词映 LocalVocab · 学习空间</title>
+  <link rel="stylesheet" href="dashboard.css">
+  <script src="shared.js" defer></script>
+  <script src="dashboard.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#words"><span class="brand-mark">P<span>v</span></span><span>词映 LocalVocab<small>让每一次观看，都有收获</small></span></a>
+    <div class="workspace-label">我的学习空间 <span>LOCAL</span></div>
+    <nav aria-label="主导航">
+      <a href="#words" data-nav="words"><span class="nav-icon">▤</span> 我的词库 <span id="word-count" class="nav-count">0</span></a>
+      <a href="#review" data-nav="review"><span class="nav-icon">◷</span> 今日复习 <span id="due-count" class="nav-count">0</span></a>
+      <a href="#games" data-nav="games"><span class="nav-icon">◇</span> 单词游乐场</a>
+      <a href="#stats" data-nav="stats"><span class="nav-icon">▥</span> 学习足迹</a>
+      <a href="#settings" data-nav="settings"><span class="nav-icon">⚙</span> 偏好设置</a>
+    </nav>
+    <div class="sidebar-bottom"><div class="local-dot"></div><div>属于你的学习记录<small>保存在此浏览器 · 无需账号</small></div></div>
+  </aside>
+  <main>
+    <header class="topbar"><span>YOUR PERSONAL LEARNING SPACE</span><div><span class="today-date" id="today-date"></span><span class="avatar" aria-label="本地学习者">学</span></div></header>
+    <div id="app" aria-live="polite"><div class="loading">正在打开你的学习空间…</div></div>
+    <footer>一点一滴，把看过的世界变成自己的语言。<span>词映 LocalVocab · Learn in context.</span></footer>
+  </main>
+  <div id="toast" role="status" class="toast" hidden></div>
+  <dialog id="confirm-dialog"><form method="dialog"><h2 id="confirm-title">删除这个词条？</h2><p>删除后可通过已有的 JSON 备份恢复。</p><div class="dialog-actions"><button value="cancel" class="button">取消</button><button value="confirm" class="button danger">确认删除</button></div></form></dialog>
+</body>
+</html>

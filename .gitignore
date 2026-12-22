@@ -1,0 +1,19 @@
+# Local browser test profiles and caches
+.browser-edge/
+.browser-test/
+*.log
+*.diff
+
+# Local extracted builds and older release archives
+LocalVocab-1.0.*/
+LocalVocab-1.0.[0-6].zip
+
+# Python/tool caches
+__pycache__/
+*.pyc
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
