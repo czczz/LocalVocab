@@ -2,6 +2,7 @@ importScripts('shared.js');
 importScripts('cefr-data.js');
 'use strict';
 const STORAGE_KEY = 'localvocab';
+const TRANSLATION_SECRET_KEY = 'localvocabTranslationKey';
 const DAY = 86400000;
 let mutationQueue = Promise.resolve();
 const bounded = (v,min,max,fallback) => Number.isFinite(Number(v)) ? Math.max(min,Math.min(max,Number(v))) : fallback;
@@ -16,6 +17,7 @@ function cleanSettings(patch,old) {
   if(!patch || typeof patch!=='object') throw new Error('设置格式无效');
   const result={...old};
   for (const k of ['sourceLang','targetLang']) if (typeof patch[k]==='string' && /^[a-zA-Z-]{2,15}$/.test(patch[k])) result[k]=patch[k];
+  if(typeof patch.translationProvider==='string' && ['google','deepseek'].includes(patch.translationProvider)) result.translationProvider=patch.translationProvider;
   for (const k of ['shadowing','smartPause','replayOnSave','autoSlow','cinema','hideXray']) if(k in patch) result[k]=!!patch[k];
   for (const [k,min,max] of [['fontSize',12,64],['subtitleBottom',0,70],['cardTransparency',0,100],['replaySeconds',2,8],['slowRate',.5,.9],['dailyNew',0,500],['reviewLimit',1,1000],['dailyGoal',1,1000]]) if(k in patch) result[k]=bounded(patch[k],min,max,old[k]);
   for (const k of ['subtitleColor','translationColor']) if(/^#[a-f\d]{6}$/i.test(patch[k]||'')) result[k]=patch[k];
@@ -34,7 +36,18 @@ function cleanSettings(patch,old) {
 }
 async function getState(){ return PV.normalize((await chrome.storage.local.get(STORAGE_KEY))[STORAGE_KEY]); }
 function activity(s,kind,count=1){const key=PV.dateKey();const day=s.activity[key]||{reviews:0,learned:0};const k=['reviews','learned'].includes(kind)?kind:'reviews';day[k]=(Number(day[k])||0)+bounded(count,0,10000,1);s.activity[key]=day;}
+async function translationSecretOperation(method,args){
+  if(method==='translationStatus'){const secret=(await chrome.storage.local.get(TRANSLATION_SECRET_KEY))[TRANSLATION_SECRET_KEY];return {configured:typeof secret==='string'&&!!secret.trim()};}
+  if(method==='saveTranslationKey'){
+    const key=typeof args[0]==='string'?args[0].trim():'';
+    if(!/^[\x21-\x7e]{16,512}$/.test(key))throw new Error('请输入有效的 DeepSeek API Key（16–512 个字符，不含空格）');
+    await chrome.storage.local.set({[TRANSLATION_SECRET_KEY]:key});
+    return {configured:true};
+  }
+  if(method==='clearTranslationKey'){await chrome.storage.local.remove(TRANSLATION_SECRET_KEY);return {configured:false};}
+}
 async function dataOperation(method,args){
+  if(['translationStatus','saveTranslationKey','clearTranslationKey'].includes(method))return translationSecretOperation(method,args);
   const s=await getState(); let value;
   switch(method){
     case 'getState': case 'exportState': return s;
@@ -50,11 +63,62 @@ async function dataOperation(method,args){
     case 'importState': {const incoming=args[0];if(!incoming || incoming.version!==1 || !Array.isArray(incoming.words) || incoming.words.length>100000)throw new Error('请选择有效的词映 JSON 备份（version: 1）');const words=incoming.words.map(cleanWord);const keys=new Set(s.words.map(w=>`${w.language}:${w.text.toLowerCase()}`));const ids=new Set(s.words.map(w=>w.id));let added=0;for(const w of words){const key=`${w.language}:${w.text.toLowerCase()}`;if(!keys.has(key)){if(ids.has(w.id))w.id=crypto.randomUUID();s.words.push(w);keys.add(key);ids.add(w.id);added++;}}if(incoming.settings)s.settings=cleanSettings(incoming.settings,s.settings);if(incoming.activity && typeof incoming.activity==='object')for(const [date,a] of Object.entries(incoming.activity)){if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&a&&typeof a==='object'){const current=s.activity[date]||{};s.activity[date]={reviews:Math.max(Number(current.reviews)||0,bounded(a.reviews,0,1e7,0)),learned:Math.max(Number(current.learned)||0,bounded(a.learned,0,1e7,0))};}}value={added,total:s.words.length};break;}
     default:throw new Error('未知数据操作');
   }
-  await chrome.storage.local.set({[STORAGE_KEY]:s});return value;
+  await chrome.storage.local.set({[STORAGE_KEY]:s});providerCache=s.settings.translationProvider||'google';return value;
 }
 const cache=new Map();
+let providerCache;
+chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes[STORAGE_KEY])providerCache=undefined;});
+async function currentTranslationProvider(){if(!providerCache)providerCache=(await getState()).settings.translationProvider||'google';return providerCache;}
 async function fetchText(url){const response=await fetch(url,{signal:AbortSignal.timeout(12000),credentials:'omit'});if(!response.ok)throw new Error(`网络服务返回 ${response.status}`);const text=await response.text();if(text.length>12000000)throw new Error('字幕文件过大');return text;}
-async function translate(text,source,target){text=str(text,5000);if(!text.trim())return '';if(source===target)return text;const key=JSON.stringify([text,source,target]);if(cache.has(key))return cache.get(key);const url=new URL('https://translate.googleapis.com/translate_a/single');url.search=new URLSearchParams({client:'gtx',sl:source||'auto',tl:target||'zh-CN',dt:'t',q:text});const json=JSON.parse(await fetchText(url.href));const result=json[0]?.map(x=>x[0]||'').join('');if(!result)throw new Error('翻译服务未返回结果');if(cache.size>1500)cache.delete(cache.keys().next().value);cache.set(key,result);return result;}
+const LANGUAGE_NAMES={en:'English','zh-CN':'Simplified Chinese','zh-TW':'Traditional Chinese',ja:'Japanese',ko:'Korean',fr:'French',de:'German',es:'Spanish',it:'Italian',pt:'Portuguese',ru:'Russian',ar:'Arabic',hi:'Hindi',th:'Thai',vi:'Vietnamese',id:'Indonesian',tr:'Turkish',nl:'Dutch',pl:'Polish',sv:'Swedish',uk:'Ukrainian',ms:'Malay'};
+const languageLabel=code=>LANGUAGE_NAMES[code]?`${LANGUAGE_NAMES[code]} (${code})`:String(code||'auto');
+async function translateGoogle(text,source,target){
+  const url=new URL('https://translate.googleapis.com/translate_a/single');
+  url.search=new URLSearchParams({client:'gtx',sl:source||'auto',tl:target||'zh-CN',dt:'t',q:text});
+  let raw;
+  try{raw=await fetchText(url.href);}catch{throw new Error('Google 翻译暂不可达，请检查网络或改用 DeepSeek 翻译');}
+  const json=JSON.parse(raw);const result=json[0]?.map(x=>x[0]||'').join('');
+  if(!result)throw new Error('翻译服务未返回结果');
+  return result;
+}
+async function translateDeepSeek(text,source,target){
+  const secret=(await chrome.storage.local.get(TRANSLATION_SECRET_KEY))[TRANSLATION_SECRET_KEY];
+  if(typeof secret!=='string'||!secret.trim())throw new Error('请先在偏好设置中配置 DeepSeek API Key');
+  let response;
+  try{
+    response=await fetch('https://api.deepseek.com/chat/completions',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':`Bearer ${secret.trim()}`},
+      body:JSON.stringify({model:'deepseek-chat',messages:[{role:'system',content:`You are a subtitle translator. Translate the user's text from ${languageLabel(source)} to ${languageLabel(target)}. Return only the translated text, with no explanations, notes, or surrounding quotation marks. Preserve names, numbers, tone, and line breaks.`},{role:'user',content:text}],temperature:0.2,max_tokens:4096,stream:false}),
+      credentials:'omit',
+      signal:AbortSignal.timeout(30000)
+    });
+  }catch(error){
+    if(error?.name==='TimeoutError'||error?.name==='AbortError')throw new Error('DeepSeek 翻译请求超时，请稍后重试');
+    throw new Error('无法连接 DeepSeek，请检查网络');
+  }
+  let data;
+  try{data=JSON.parse(await response.text());}catch{throw new Error(response.ok?'DeepSeek 返回了无法解析的响应':`DeepSeek 服务返回 ${response.status}`);}
+  if(!response.ok){
+    if(response.status===401||response.status===403)throw new Error('DeepSeek API Key 无效或权限不足');
+    if(response.status===402)throw new Error('DeepSeek 账户余额不足，请充值后重试');
+    if(response.status===429)throw new Error('DeepSeek 请求过于频繁，请稍后重试');
+    throw new Error(`DeepSeek 服务返回 ${response.status}`);
+  }
+  const result=data?.choices?.[0]?.message?.content;
+  if(typeof result!=='string'||!result.trim())throw new Error('DeepSeek 未返回翻译结果');
+  return result.trim();
+}
+async function translate(text,source,target){
+  text=str(text,5000);if(!text.trim())return '';if(source===target)return text;
+  const provider=await currentTranslationProvider();
+  const key=JSON.stringify([provider,text,source,target]);
+  if(cache.has(key))return cache.get(key);
+  const result=provider==='deepseek'?await translateDeepSeek(text,source,target):await translateGoogle(text,source,target);
+  if(!result)throw new Error('翻译服务未返回结果');
+  if(cache.size>1500)cache.delete(cache.keys().next().value);
+  cache.set(key,result);return result;
+}
 async function lookup(message){
   const text=str(message.text,200).trim();if(!text)throw new Error('请选择单词');
   let phonetic='',synonyms=[],definition='';

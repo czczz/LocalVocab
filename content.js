@@ -431,7 +431,7 @@
     // A word card keeps its own context. Subtitle results follow the active cue.
     if (key !== activeKey || cacheKey !== `${settings.sourceLang}\0${settings.targetLang}\0${cue.text}`) return;
     if (cueAt(video?.currentTime ?? cue.start, targetCues)) return;
-    targetLine.textContent = result.ok ? String(result.text || '') : '翻译暂不可用 · 原文可继续查词';
+    targetLine.textContent = result.ok ? String(result.text || '') : result.error ? `翻译暂不可用：${String(result.error).slice(0, 120)}` : '翻译暂不可用 · 原文可继续查词';
   }
   function selectWord(index) {
     if (!tokens.length) return;

@@ -20,11 +20,14 @@ let data = {version:1,words:[
   {id:'old',text:'journey',translation:'旅程',type:'word',tags:[],srs:{lastReview:1,due:1,repetitions:1}},
   {id:'new',text:'take off',translation:'起飞',sentence:'We take off soon.',type:'phrasal',tags:[],srs:{due:1,lastReview:0,repetitions:0}}
 ],settings:{dailyNew:1,reviewLimit:1},activity:{}};
-const calls = {reviews:0,activity:[],exports:0,imports:[],settings:[]};
+const calls = {reviews:0,activity:[],exports:0,imports:[],settings:[],keys:[],keyClears:0,keyConfigured:false};
 const PV = {
   dateKey(t=Date.now()){const d=new Date(t);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;},
   getState:async()=>clone(data),
   saveSettings:async patch=>{calls.settings.push(clone(patch));data.settings={...data.settings,...patch,videoNames:{...data.settings.videoNames,...patch.videoNames}};},
+  translationStatus:async()=>({configured:calls.keyConfigured}),
+  saveTranslationKey:async key=>{calls.keys.push(key);calls.keyConfigured=true;return {configured:true};},
+  clearTranslationKey:async()=>{calls.keyClears++;calls.keyConfigured=false;return {configured:false};},
   dueWords:s=>s.words.filter(w=>w.srs.due!==null&&w.srs.due<=Date.now()),
   reviewWord:async(id,rating)=>{calls.reviews++;assert(['again','hard','good','easy','learned'].includes(rating));data.words.find(w=>w.id===id).srs.due=Date.now()+86400000;},
   recordActivity:async(kind,count)=>calls.activity.push([kind,count]),
@@ -38,7 +41,7 @@ class TestURL extends URL {}
 TestURL.createObjectURL=()=> 'blob:test';TestURL.revokeObjectURL=()=>{};
 const context=vm.createContext({window,document,location:{hash:'#words',href:'https://local/'},console,setTimeout(){},clearTimeout(){},URL:TestURL,Blob:TestBlob,Date});
 let source=fs.readFileSync(path.join(__dirname,'..','dashboard.js'),'utf8');
-source=source.replace(/\}\)\(\);\s*$/,`globalThis.test={renderWords,renderReview,renderGames,renderStats,renderSettings,startGame,rateWord,sourceUrl,refresh,exportJSON,exportCSV,importJSON,recordGame,saveVideoName,videoSource,videoGroups,filteredWords,copyText,copyWords,action,setWordFilters:(q='',d=false,f='all')=>{query=q;difficultOnly=d;filter=f;},setPage:p=>page=p,queue:()=>reviewQueue,override:x=>reviewOverride=x};})();`);
+source=source.replace(/\}\)\(\);\s*$/,`globalThis.test={renderWords,renderReview,renderGames,renderStats,renderSettings,startGame,rateWord,sourceUrl,refresh,exportJSON,exportCSV,importJSON,recordGame,saveVideoName,saveDeepSeekKey,clearDeepSeekKey,videoSource,videoGroups,filteredWords,copyText,copyWords,action,setWordFilters:(q='',d=false,f='all')=>{query=q;difficultOnly=d;filter=f;},setPage:p=>page=p,queue:()=>reviewQueue,override:x=>reviewOverride=x};})();`);
 vm.runInContext(source,context);
 (async()=>{
   const t=context.test;
@@ -108,5 +111,14 @@ vm.runInContext(source,context);
   await click({action:'filter-video',video:'youtube:abc'});assert.deepStrictEqual(Array.from(t.filteredWords(),w=>w.id),['a','b']);await t.copyWords('youtube:abc');assert.equal(clipboard.at(-1),'first, take off','renaming preserves filtering and copying');
   await click({action:'filter-video',video:'youtube:abc'});data.words=data.words.filter(w=>!['a','b'].includes(w.id));await t.refresh();t.renderWords();assert.equal(t.filteredWords().length,4,'deleted video resets stale selection');
   data.words=[];await t.refresh();t.renderWords();const beforeCopy=clipboard.length;await t.copyWords();assert.equal(clipboard.length,beforeCopy);assert(document.getElementById('app').innerHTML.includes('data-action="copy-all" disabled'));assert(document.getElementById('toast').textContent.includes('没有可复制'));
-  console.log('PASS: dashboard routes, games, review quotas, source timestamps, backups, video grouping/filtering, escaped video titles, global/per-video comma-separated copy, empty states and clipboard fallback.');
+  data.settings={...data.settings,translationProvider:'google'};await t.refresh();t.renderSettings();
+  let settingsHtml=document.getElementById('app').innerHTML;
+  assert(settingsHtml.includes('字幕翻译服务'));assert(settingsHtml.includes('data-setting="translationProvider"'));assert(settingsHtml.includes('data-action="save-deepseek-key"'));assert(settingsHtml.includes('type="password"'));assert(settingsHtml.includes('输入 DeepSeek API Key'));
+  const keyInput=document.getElementById('deepseek-key');
+  keyInput.value='short';await t.saveDeepSeekKey();assert.equal(calls.keys.length,0);assert(document.getElementById('toast').textContent.includes('格式无效'));
+  keyInput.value='  sk-test-1234567890abcdef  ';await t.saveDeepSeekKey();assert.equal(calls.keys.at(-1),'sk-test-1234567890abcdef');assert.equal(keyInput.value,'');assert.equal(keyInput.placeholder,'已保存，输入新 Key 可替换');assert(!JSON.stringify(calls.settings).includes('sk-test'),'API keys are saved through the dedicated secret API, not settings');
+  await t.refresh();t.renderSettings();settingsHtml=document.getElementById('app').innerHTML;assert(settingsHtml.includes('已保存，输入新 Key 可替换'));assert(!settingsHtml.includes('data-action="clear-deepseek-key" disabled'));
+  await click({action:'clear-deepseek-key'});assert.equal(calls.keyClears,1);assert.equal(keyInput.placeholder,'输入 DeepSeek API Key');assert(document.getElementById('toast').textContent.includes('已清除'));
+  keyInput.value='';await t.saveDeepSeekKey();assert(document.getElementById('toast').textContent.includes('请输入'));
+  console.log('PASS: dashboard routes, games, review quotas, source timestamps, backups, video grouping/filtering, escaped video titles, global/per-video comma-separated copy, empty states, clipboard fallback and DeepSeek key settings.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

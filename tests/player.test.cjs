@@ -100,7 +100,7 @@ async function main() {
   Object.assign(fallbackVideo, { playbackRate: 1, currentTime: .5, paused: false, textTracks: [], pause() { this.paused = true; }, async play() { this.paused = false; } });
   fallback.t.attachVideo(fallbackVideo);
   const firstCue = { start: 0, end: 2, text: 'First fallback cue.' };
-  fallback.t.setTimeline([firstCue, { start: 2, end: 3, text: 'Previous fallback cue.' }, { start: 3, end: 4, text: 'Current fallback cue.' }, { start: 4, end: 5, text: 'Unavailable fallback cue.' }], 'test', 'test');
+  fallback.t.setTimeline([firstCue, { start: 2, end: 3, text: 'Previous fallback cue.' }, { start: 3, end: 4, text: 'Current fallback cue.' }, { start: 4, end: 5, text: 'Unavailable fallback cue.' }, { start: 5, end: 6, text: 'Error fallback cue.' }], 'test', 'test');
   fallback.t.tick();
   await fallback.t.lookup('First', -1, firstCue);
   pendingTranslations.get(firstCue.text)({ ok: true, text: '首句译文' });
@@ -127,6 +127,13 @@ async function main() {
   test('machine translation failure clears the loading state with the card open', () => {
     assert(fallback.t.popupOpen());
     assert.equal(fallback.t.targetText(), '翻译暂不可用 · 原文可继续查词');
+  });
+  fallbackVideo.currentTime = 5.5; fallback.t.tick();
+  pendingTranslations.get('Error fallback cue.')({ ok: false, error: 'DeepSeek API Key 无效' });
+  await flushMessages();
+  test('translation backend errors are shown with the card open', () => {
+    assert(fallback.t.popupOpen());
+    assert.equal(fallback.t.targetText(), '翻译暂不可用：DeepSeek API Key 无效');
   });
   const dock=setup();await new Promise(resolve=>setImmediate(resolve));dock.window.innerWidth=1280;
   const dockSettings={};dock.window.PV.getState=async()=>({settings:dockSettings,words:[]});dock.window.PV.saveSettings=async patch=>Object.assign(dockSettings,patch);
