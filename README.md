@@ -17,7 +17,7 @@
 
 - 播放器内双语字幕：YouTube 字幕轨道、JSON3、原生 textTracks、SRT / VTT / TTML；Netflix / Prime Video 页面字幕适配；平台轨道不能读取时回退到网页可见字幕。
 - 原文字幕分词点击查词、多词选择、发音、近义词、上下文收藏；已收藏词和本地短语表高亮。
-- 字幕和查词翻译支持 Google 免费接口或 DeepSeek API；没有 DeepSeek API Key 时继续使用原有 Google 方式。DeepSeek API Key 单独保存在本机扩展存储中，不会进入词库或 JSON 备份。
+- 独立的「翻译设置」页面：支持 Google 免费接口、DeepSeek API、OpenAI 兼容 API、Microsoft Translator、DeepL API 和 LibreTranslate，可查看每个接口的地址、认证方式和请求格式；API Key 单独保存在本机扩展存储中，不会进入词库或 JSON 备份。
 - 跟读句末暂停、难词/短语条件暂停、收藏回放、收藏词自动慢放及恢复原速、快捷键、字幕样式、影院显示和隐藏 Prime X-Ray。
 - 学习工具条支持拖动，并记住上次位置；单词卡片跟随工具条，底部空间不足时翻到上方，并限制在可视区域边缘内，避免溢出。
 - 工具条「⚙」或学习中心均可调节单词卡片背景透明度（0–100%），设置自动记忆，不改变字幕和文字透明度。
@@ -37,7 +37,18 @@
 
 在工具条「⚙」或学习中心的「字幕与显示」中，可将「单词卡片背景透明度」设为 0–100%，设置会自动记忆。0% 为背景不透明，100% 为背景全透明；只调整卡片背景，不改变字幕和文字透明度。
 
-如果当前网络无法访问 Google 翻译，可以在学习中心「偏好设置 → 字幕翻译服务」中将「翻译后端」选择为「DeepSeek API」，填入自己在 DeepSeek 开放平台创建的 API Key，先点「保存 Key」，再点击偏好设置页的保存按钮。保存后重新加载视频页面，字幕逐句翻译和查词释义会改用 DeepSeek。DeepSeek API 按用量计费，请确认账户有余额；API Key 只保存在本机，不会出现在导出的 JSON 备份中。
+学习中心左侧有独立的「翻译设置」菜单，可以在里面选择当前翻译后端、保存各接口的 API Key，并查看接口地址、认证方式、请求格式和费用说明。保存后重新加载视频页面，字幕逐句翻译和查词会使用所选接口。
+
+| 翻译后端 | 接口地址 | 认证 / 说明 |
+| --- | --- | --- |
+| Google 免费接口 | `GET https://translate.googleapis.com/translate_a/single` | 无需 Key；公开接口，无可用性保证 |
+| DeepSeek API | `POST https://api.deepseek.com/chat/completions` | `Authorization: Bearer <API Key>`；使用 `deepseek-flash` 非思考模式，按 token 计费 |
+| OpenAI 兼容 API | 默认 `POST https://api.openai.com/v1/chat/completions` | `Authorization: Bearer <API Key>`（可选）；可自定义接口地址和模型名 |
+| Microsoft Translator | `POST https://api.cognitive.microsofttranslator.com/translate?api-version=3.0` | `Ocp-Apim-Subscription-Key`，可填写 Azure 区域；按计费字符收费 |
+| DeepL API | `POST https://api.deepl.com/v2/translate` | `Authorization: DeepL-Auth-Key <API Key>`；以 `:fx` 结尾的 Free Key 自动使用 `api-free.deepl.com` |
+| LibreTranslate | 默认 `POST https://libretranslate.com/translate` | 表单参数 `q/source/target/format`，可选 `api_key`；可填写其他兼容实例地址 |
+
+DeepSeek、Microsoft Translator、DeepL 通常需要自行申请 API Key；OpenAI 兼容接口和 LibreTranslate 的 Key 可以留空（取决于服务端要求）。自定义 OpenAI 兼容或 LibreTranslate 接口地址时，Chrome/Edge 会在保存设置时请求该域名的访问权限。API Key 只保存在本机，升级前单独保存的 DeepSeek Key 会自动迁移；JSON 备份不包含 Key，恢复备份后需要重新填写。
 
 默认快捷键（在设置里可修改）：
 
@@ -56,7 +67,7 @@
 这是独立实现的首版，覆盖同类功能流程，不包含 PrimeVocab 的代码、美术资源或服务。尚未完成真实 YouTube / Netflix / Prime Video 的逐站播放验收，不能宣称已达到原版全部细节一致。
 
 - Netflix / Prime Video 的 DOM、DRM 播放器和字幕请求会因地区、页面更新而变化。只有时间轴字幕支持准确句末判断；网页字幕回退模式的暂停尽力匹配，面板会显示当前模式。
-- 原文/目标语言的可用程度取决于平台实际字幕。可用的官方译文轨道优先；其余句子请求 Google Translate 的公开接口，该接口没有可用性保证。若当前网络无法访问 Google，可以在偏好设置中配置自己的 DeepSeek API Key 并切换翻译后端；DeepSeek 翻译由该 Key 发起请求并按其计费规则扣费。DeepSeek 密钥需要用户自行申请，本扩展不提供密钥。
+- 原文/目标语言的可用程度取决于平台实际字幕。可用的官方译文轨道优先；其余句子和查词请求「翻译设置」中当前选择的翻译服务。Google 免费接口没有可用性保证；DeepSeek、OpenAI 兼容、Microsoft Translator、DeepL 和 LibreTranslate 的可用性、语言覆盖范围及费用由各自服务商决定。密钥可能需要用户自行申请，本扩展不提供密钥；DeepSeek 翻译按 token 计费，其他接口按各自规则计费。
 - 翻译失败时显示原文和错误提示。英文查词在词典可访问时降级为明确标注的英文释义；仍可保存词条并在词库补充释义。
 - 内置 Word Atlas 的 7,298 个词头的 A1–C2 参考等级（CC BY 4.0，已保留署名）。这些是 AI 生成的估计难度，未经逐条人工审校，不是官方认证分级；未收录词标注「未分级」。可在词库手工调整等级，用于慢放和条件暂停。短语识别使用有限的本地词组表，不是完整语义分析模型。来源和修改详见 THIRD_PARTY_NOTICES.md。
 - 发音使用浏览器语音合成；可用语音取决于系统安装的语音包。需要联网的语音由系统/浏览器决定。
@@ -67,7 +78,7 @@
 
 词库、设置和学习记录保存于 `chrome.storage.local`。卸载扩展或清除扩展数据可能丢失，请定期备份。
 
-句子翻译会将原句及语言发送到当前选择的翻译服务：Google 翻译（`translate.googleapis.com`）或 DeepSeek API（`api.deepseek.com`）；英文单词查询会将词头发送到 `api.dictionaryapi.dev`。没有开发者自建数据收集服务器。页面桥接仅观察字幕和 YouTube 播放器响应，限制读取大小，不读取或上传网站账号信息。浏览器权限用于读取所支持视频页字幕、获取字幕轨道及提供翻译词典服务。DeepSeek API Key 单独保存在 `chrome.storage.local` 中，仅由扩展后台用于请求 DeepSeek，不会写入词库、随查询发送给页面，也不会进入 JSON 备份。
+句子翻译会将原句及语言发送到当前选择的翻译服务：Google 翻译（`translate.googleapis.com`）、DeepSeek API（`api.deepseek.com`）、OpenAI 兼容接口、Microsoft Translator（`api.cognitive.microsofttranslator.com`）、DeepL（`api.deepl.com` / `api-free.deepl.com`）或 LibreTranslate；英文单词查询会将词头发送到 `api.dictionaryapi.dev`。没有开发者自建数据收集服务器。页面桥接仅观察字幕和 YouTube 播放器响应，限制读取大小，不读取或上传网站账号信息。浏览器权限用于读取所支持视频页字幕、获取字幕轨道及提供翻译词典服务；自定义翻译接口只会在用户保存设置并授权对应 HTTPS 域名后访问。翻译接口的 API Key 单独保存在 `chrome.storage.local` 中，仅由扩展后台用于请求对应服务，不会写入词库、随查询发送给页面，也不会进入 JSON 备份。
 
 JSON 导入前会验证全部词条，验证失败不会部分写入；同一扩展内的数据写入由 service worker 串行处理，避免多标签页收藏互相覆盖。备份本身包含你收藏的视频网址和原句，请保存在自己的设备上。
 

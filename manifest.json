@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "词映 · LocalVocab",
-  "version": "1.0.8",
+  "version": "1.1.0",
   "description": "免账号双语字幕、语境词库、间隔复习与跟读学习。数据保存在本机。",
   "permissions": ["storage", "unlimitedStorage"],
-  "host_permissions": ["https://*.youtube.com/*", "https://*.netflix.com/*", "https://*.primevideo.com/*", "https://*.amazon.com/*", "https://*.amazon.co.uk/*", "https://*.amazon.de/*", "https://*.pv-cdn.net/*", "https://*.nflxvideo.net/*", "https://translate.googleapis.com/*", "https://api.dictionaryapi.dev/*", "https://api.deepseek.com/*"],
+  "host_permissions": ["https://*.youtube.com/*", "https://*.netflix.com/*", "https://*.primevideo.com/*", "https://*.amazon.com/*", "https://*.amazon.co.uk/*", "https://*.amazon.de/*", "https://*.pv-cdn.net/*", "https://*.nflxvideo.net/*", "https://translate.googleapis.com/*", "https://api.dictionaryapi.dev/*", "https://api.deepseek.com/*", "https://api.openai.com/*", "https://api.cognitive.microsofttranslator.com/*", "https://api-free.deepl.com/*", "https://api.deepl.com/*", "https://libretranslate.com/*"],
+  "optional_host_permissions": ["https://*/*"],
   "background": {"service_worker": "background.js"},
   "web_accessible_resources": [{"resources": ["content.css"], "matches": ["https://*.youtube.com/*", "https://*.netflix.com/*", "https://*.primevideo.com/*", "https://*.amazon.com/*", "https://*.amazon.co.uk/*", "https://*.amazon.de/*"]}],
   "icons": {"16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png"},

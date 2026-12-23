@@ -4,9 +4,9 @@
 *.log
 *.diff
 
-# Local extracted builds and older release archives
-LocalVocab-1.0.*/
-LocalVocab-1.0.[0-6].zip
+# Local extracted builds and release archives (release ZIPs live in GitHub Releases)
+LocalVocab-*/
+LocalVocab-*.zip
 
 # Python/tool caches
 __pycache__/
