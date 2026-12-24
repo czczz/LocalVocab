@@ -28,7 +28,7 @@ function setup(onTranslate) {
   const window = { innerHeight: 800, PV: { getState: async () => ({ settings: {}, words: [] }), saveSettings: async () => {}, addWord: async () => {} }, addEventListener() {}, postMessage() {}, getSelection: () => null };
   const context = { window, document, chrome: { runtime: { getURL: x => x, sendMessage(payload, callback) { sent.push(payload); if (payload.type === 'translate' && onTranslate) return onTranslate(payload, callback); callback(payload.type === 'fetchTrack' ? { ok: true, text: 'WEBVTT\n\n00:00.000 --> 00:04.000\n官方译文\n' } : { ok: true, text: '翻译', translation: '释义', level: 'C1', type: lookupType }); } }, storage: { onChanged: { addListener() {} } } }, location: { href: 'https://www.youtube.com/watch?v=test', origin: 'https://www.youtube.com' }, console, Intl, URL, Map, Set, Promise, performance: { now: () => 10000 }, MutationObserver: class { observe() {} }, setInterval() {}, setTimeout() {}, clearTimeout() {}, DOMParser: class { parseFromString(text) { return { body: { textContent: text.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&') } }; } } };
   window.history = { state: null, replaceState(state, title, url) { context.location.href = url; } };
-  const exports = `window.TEST={captureSceneTime,applySceneTime,parseCaptions,groupSentences,clock,tokenize,matchesShortcut,attachVideo,updateSlow,restoreRate,setTimeline,hasLearningChallenge,shouldPause,boundedPosition,positionWidget,cardPlacement,positionCard,applySettings,applyCardTransparency,cardTransparencyInput,cardTransparencyValue,shell,popup,dragHandle,widget,selectTargetTrack,translate,lookup,tick,inferType, setSettings:s=>{settings={...defaults,...s}},setWords:w=>words=w,setTracks:t=>tracks=t,setLastTime:t=>lastTime=t,getSelection:()=>selection,targetText:()=>targetLine.textContent,saveSelection,setTargetCues:c=>targetCues=c,popupOpen:()=>!popup.hidden,contextText:()=>popupContext.textContent,captionText:()=>sourceLine.childNodes.map(n=>n.textContent).join(''),captionVisible:()=>!subtitle.hidden};`;
+  const exports = `window.TEST={captureSceneTime,applySceneTime,parseCaptions,groupSentences,sentenceContext,clock,tokenize,matchesShortcut,attachVideo,updateSlow,restoreRate,setTimeline,hasLearningChallenge,shouldPause,boundedPosition,positionWidget,cardPlacement,positionCard,applySettings,applyCardTransparency,cardTransparencyInput,cardTransparencyValue,shell,popup,dragHandle,widget,selectTargetTrack,translate,lookup,tick,inferType, setSettings:s=>{settings={...defaults,...s}},setWords:w=>words=w,setTracks:t=>tracks=t,setLastTime:t=>lastTime=t,getSelection:()=>selection,targetText:()=>targetLine.textContent,saveSelection,setTargetCues:c=>targetCues=c,popupOpen:()=>!popup.hidden,contextText:()=>popupContext.textContent,captionText:()=>sourceLine.childNodes.map(n=>n.textContent).join(''),captionVisible:()=>!subtitle.hidden};`;
   const source = fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8').replace(/\}\)\(\);\s*$/, exports + '})();');
   vm.runInNewContext(source, context);
   return { t: window.TEST, sent, window, setLookupType: value => { lookupType = value; }, setURL: value => { context.location.href = value; }, getURL: () => context.location.href, setReference: value => { context.PV_CEFR = value; } };
@@ -45,6 +45,33 @@ async function main() {
   test('nonoverlapping intentional repetition is kept', () => { const list = t.groupSentences([{ start: 0, end: 1, text: 'Never' }, { start: 1, end: 2, text: 'never give up.' }]); assert.equal(list[0].text, 'Never never give up.'); });
   test('groups split at duration limit and punctuation', () => { const fragments = Array.from({ length: 12 }, (_, i) => ({ start: i, end: i + 1, text: 'word' })); const list = t.groupSentences(fragments); assert(list.length >= 2); assert(list.every(c => c.end - c.start <= 8)); assert.equal(t.groupSentences([{ start: 0, end: 4, text: 'First sentence. Second sentence!' }]).length, 2); });
   test('single long event is bounded by duration and text length', () => { const list = t.groupSentences([{ start: 0, end: 30, text: 'This long caption has many words and should be split into several manageable groups without waiting thirty seconds for a pause' }]); assert(list.length >= 4); assert(list.every(c => c.end - c.start <= 8.001 && c.text.length <= 180)); });
+  test('subtitle context joins fragments of one long sentence', () => {
+    const timeline = [{ start: 0, end: 2, text: 'This is a very long' }, { start: 2, end: 4, text: 'sentence that continues' }, { start: 4, end: 5, text: 'across multiple captions.' }, { start: 5.2, end: 7, text: 'Next sentence.' }];
+    const full = 'This is a very long sentence that continues across multiple captions.';
+    assert.equal(t.sentenceContext(timeline[0], timeline), full);
+    assert.equal(t.sentenceContext(timeline[1], timeline), full);
+    assert.equal(t.sentenceContext(timeline[2], timeline), full);
+    assert.equal(t.sentenceContext(timeline[3], timeline), 'Next sentence.');
+  });
+  test('subtitle context stops at pauses, sentence endings and does not copy the following sentence', () => {
+    const paused = [{ start: 2.2, end: 4, text: 'Next unfinished' }, { start: 7, end: 8, text: 'after a pause.' }];
+    assert.equal(t.sentenceContext(paused[0], paused), 'Next unfinished');
+    const follow = [{ start: 2.2, end: 4, text: 'Next unfinished' }, { start: 4.2, end: 5, text: 'part after a short pause.' }];
+    assert.equal(t.sentenceContext(follow[0], follow), 'Next unfinished part after a short pause.');
+    const mixed = [{ start: 0, end: 2, text: 'Starts here' }, { start: 2, end: 4, text: 'and ends. Another sentence.' }];
+    assert.equal(t.sentenceContext(mixed[0], mixed), 'Starts here and ends.');
+    assert.equal(t.sentenceContext({ start: 0, end: Infinity, text: 'DOM caption only', dom: true }, mixed), 'DOM caption only');
+  });
+  const sentenceSetup = setup(); await new Promise(resolve => setImmediate(resolve));
+  sentenceSetup.window.PV.getState = async () => ({ settings: { sourceLang: 'en', targetLang: 'zh-CN' }, words: [] });
+  const sentenceTimeline = [{ start: 0, end: 2, text: 'This is a very long' }, { start: 2, end: 4, text: 'sentence that continues' }, { start: 4, end: 5, text: 'across multiple captions.' }];
+  sentenceSetup.t.setTimeline(sentenceTimeline, 'test', 'test');
+  await sentenceSetup.t.lookup('continues', -1, sentenceTimeline[1]);
+  test('word card and saved word use the reconstructed full sentence', () => {
+    const full = 'This is a very long sentence that continues across multiple captions.';
+    assert.equal(sentenceSetup.t.getSelection().sentence, full);
+    assert.equal(sentenceSetup.t.contextText(), full);
+  });
   test('local phrase recognition and category inference', () => { assert(t.tokenize('Please look forward to it.').some(p => p.phrase && p.text === 'look forward to')); assert.equal(t.inferType('look forward to'), 'phrasal'); assert.equal(t.inferType('by the way'), 'idiom'); });
   test('shortcut modifiers match exactly', () => { assert(t.matchesShortcut({ altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, key: 'R' }, 'Alt+Shift+R')); assert(!t.matchesShortcut({ altKey: true, shiftKey: true, ctrlKey: true, metaKey: false, key: 'R' }, 'Alt+Shift+R')); });
   const video = new Element('video'); video.playbackRate = 1.5; video.currentTime = 1; video.paused = false; video.textTracks = []; video.pause = () => { video.paused = true; }; video.play = async () => { video.paused = false; };

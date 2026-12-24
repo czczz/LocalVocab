@@ -256,6 +256,44 @@
     for (let i = 0; i < grouped.length - 1; i++) grouped[i].end = Math.min(grouped[i].end, grouped[i + 1].start);
     return grouped.filter(c => c.end > c.start);
   }
+  function joinSubtitleParts(left, right) {
+    if (!left) return right || '';
+    if (!right) return left || '';
+    return left + (/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(right) ? '' : ' ') + right;
+  }
+  function sentencePieces(text) {
+    return String(text || '').match(/[^.!?。！？\n]+(?:[.!?。！？]+["'”’）)]*)?/g) || [String(text || '')];
+  }
+  // Reconstruct a complete spoken sentence from consecutive subtitle cues without
+  // crossing long pauses or adding text from the next sentence.
+  function sentenceContext(context, timeline = cues) {
+    const base = clean(context?.text);
+    if (!base || context.dom || !Array.isArray(timeline) || !timeline.length) return base;
+    let index = timeline.findIndex(cue => cue === context);
+    if (index < 0) index = timeline.findIndex(cue => cue.text === context.text && Math.abs(cue.start - context.start) < 0.05);
+    if (index < 0) return base;
+    let start = index, end = index, merged = base, startTime = timeline[index].start, endTime = timeline[index].end;
+    const maxGap = 2, maxDuration = 45, maxChars = 600;
+    while (start > 0) {
+      const previous = timeline[start - 1], current = timeline[start];
+      if (current.start - previous.end > maxGap || terminal(previous.text)) break;
+      const tail = sentencePieces(previous.text).at(-1) || '';
+      const candidate = joinSubtitleParts(tail, merged);
+      if (!tail || candidate.length > maxChars || endTime - previous.start > maxDuration) break;
+      merged = candidate; start--; startTime = previous.start;
+    }
+    while (end < timeline.length - 1) {
+      if (terminal(merged)) break;
+      const current = timeline[end], next = timeline[end + 1];
+      if (next.start - current.end > maxGap) break;
+      const head = sentencePieces(next.text)[0] || '';
+      const candidate = joinSubtitleParts(merged, head);
+      if (!head || candidate.length > maxChars || next.end - startTime > maxDuration) break;
+      merged = candidate; end++;
+      endTime = Math.max(endTime, next.end);
+    }
+    return merged.trim();
+  }
   function parseCaptions(text) {
     if (typeof text !== 'string' || text.length > 4 * 1024 * 1024) return [];
     const trimmed = text.replace(/^\uFEFF/, '').trim(); const result = [];
@@ -442,10 +480,10 @@
   async function lookup(text, index = -1, context = active) {
     text = clean(text).slice(0, 200); if (!text || !context) return;
     if (index >= 0) selectWord(index);
-    const request = ++lookupVersion; lookupBusy = true;
-    selection = { text, translation: '', phonetic: '', level: settings.sourceLang.startsWith('en') ? (globalThis.PV_CEFR?.[text.toLowerCase()] || '') : '', synonyms: [], type: inferType(text), sentence: context.text, url: location.href, videoTitle: typeof document.title === 'string' ? document.title.replace(/\s+(?:-\s*YouTube|\|\s*(?:Netflix|Prime Video))\s*$/i, '').trim().slice(0, 300) : '', time: Math.max(0, context.start), language: settings.sourceLang };
+    const request = ++lookupVersion; lookupBusy = true; const sentence = sentenceContext(context);
+    selection = { text, translation: '', phonetic: '', level: settings.sourceLang.startsWith('en') ? (globalThis.PV_CEFR?.[text.toLowerCase()] || '') : '', synonyms: [], type: inferType(text), sentence, url: location.href, videoTitle: typeof document.title === 'string' ? document.title.replace(/\s+(?:-\s*YouTube|\|\s*(?:Netflix|Prime Video))\s*$/i, '').trim().slice(0, 300) : '', time: Math.max(0, context.start), language: settings.sourceLang };
     if (popup.hidden) restorePopupPlayback = !!video && !video.paused; if (video) video.pause();
-    popupWord.textContent = text; popupMeta.textContent = '查词中…'; popupTranslation.textContent = ''; popupSynonyms.textContent = ''; popupContext.textContent = context.text; popup.hidden = false; saveButton.disabled = false; saveButton.textContent = savedTexts.has(normalize(text)) ? '✓ 已保存' : '＋ 保存';
+    popupWord.textContent = text; popupMeta.textContent = '查词中…'; popupTranslation.textContent = ''; popupSynonyms.textContent = ''; popupContext.textContent = sentence; popup.hidden = false; saveButton.disabled = false; saveButton.textContent = savedTexts.has(normalize(text)) ? '✓ 已保存' : '＋ 保存';
     positionCard();
     const saved = words.find(w => normalize(w.text) === normalize(text) && (!w.language || w.language === settings.sourceLang));
     const result = await message({ type: 'lookup', text, source: settings.sourceLang, target: settings.targetLang });

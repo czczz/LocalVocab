@@ -20,11 +20,12 @@ let data = {version:1,words:[
   {id:'old',text:'journey',translation:'旅程',type:'word',tags:[],srs:{lastReview:1,due:1,repetitions:1}},
   {id:'new',text:'take off',translation:'起飞',sentence:'We take off soon.',type:'phrasal',tags:[],srs:{due:1,lastReview:0,repetitions:0}}
 ],settings:{dailyNew:1,reviewLimit:1},activity:{}};
-const calls = {reviews:0,activity:[],exports:0,imports:[],settings:[],keys:[],keyClears:0,keyConfigured:{}};
+const calls = {reviews:0,activity:[],exports:0,imports:[],settings:[],keys:[],keyClears:0,keyConfigured:{},updates:[]};
 const PV = {
   dateKey(t=Date.now()){const d=new Date(t);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;},
   getState:async()=>clone(data),
   saveSettings:async patch=>{calls.settings.push(clone(patch));data.settings={...data.settings,...patch,videoNames:{...data.settings.videoNames,...patch.videoNames}};},
+  updateWord:async(id,patch)=>{const word=data.words.find(w=>w.id===id);calls.updates.push([id,clone(patch)]);Object.assign(word,clone(patch));return clone(word);},
   translationStatus:async()=>({configured:Object.values(calls.keyConfigured).some(Boolean),providers:{...calls.keyConfigured}}),
   saveTranslationKey:async(provider,key)=>{calls.keys.push([provider,key]);calls.keyConfigured[provider]=true;return {configured:true,providers:{...calls.keyConfigured}};},
   clearTranslationKey:async provider=>{calls.keyClears++;delete calls.keyConfigured[provider];return {configured:Object.values(calls.keyConfigured).some(Boolean),providers:{...calls.keyConfigured}};},
@@ -41,7 +42,7 @@ class TestURL extends URL {}
 TestURL.createObjectURL=()=> 'blob:test';TestURL.revokeObjectURL=()=>{};
 const context=vm.createContext({window,document,location:{hash:'#words',href:'https://local/'},console,setTimeout(){},clearTimeout(){},URL:TestURL,Blob:TestBlob,Date});
 let source=fs.readFileSync(path.join(__dirname,'..','dashboard.js'),'utf8');
-source=source.replace(/\}\)\(\);\s*$/,`globalThis.test={renderWords,renderReview,renderGames,renderStats,renderSettings,startGame,rateWord,sourceUrl,refresh,exportJSON,exportCSV,importJSON,recordGame,saveVideoName,renderTranslationSettings,saveTranslationProviderKey,clearTranslationProviderKey,permissionPatternsForTranslation,saveTranslationSettings,renderPage,videoSource,videoGroups,filteredWords,copyText,copyWords,action,setWordFilters:(q='',d=false,f='all')=>{query=q;difficultOnly=d;filter=f;},setPage:p=>page=p,queue:()=>reviewQueue,override:x=>reviewOverride=x};})();`);
+source=source.replace(/\}\)\(\);\s*$/,`globalThis.test={renderWords,renderReview,renderGames,renderStats,renderSettings,startGame,rateWord,sourceUrl,refresh,exportJSON,exportCSV,importJSON,recordGame,saveVideoName,updateWordField,renderTranslationSettings,saveTranslationProviderKey,clearTranslationProviderKey,permissionPatternsForTranslation,saveTranslationSettings,renderPage,videoSource,videoGroups,filteredWords,copyText,copyWords,action,setWordFilters:(q='',d=false,f='all')=>{query=q;difficultOnly=d;filter=f;},setPage:p=>page=p,queue:()=>reviewQueue,override:x=>reviewOverride=x};})();`);
 vm.runInContext(source,context);
 (async()=>{
   const t=context.test;
@@ -109,6 +110,10 @@ vm.runInContext(source,context);
   PV.saveSettings=saveSettings;await t.saveVideoName();assert.equal(data.settings.videoNames['netflix:123'],'Netflix 自定义名称');assert.equal(data.settings.videoNames['youtube:abc'],'我的视频 <A>','renaming another video preserves prior names');
   await click({action:'rename-video',video:'youtube:abc'});draft('Escape draft');nameInput.listeners.keydown({key:'Escape',preventDefault(){}});assert(!document.getElementById('app').innerHTML.includes('id="video-name-form"'));assert.equal(data.settings.videoNames['youtube:abc'],'我的视频 <A>');
   await click({action:'filter-video',video:'youtube:abc'});assert.deepStrictEqual(Array.from(t.filteredWords(),w=>w.id),['a','b']);await t.copyWords('youtube:abc');assert.equal(clipboard.at(-1),'first, take off','renaming preserves filtering and copying');
+  data.words[0].sentence='A <quoted> & long sentence.';await t.refresh();t.renderWords();const sentenceHtml=document.getElementById('app').innerHTML;
+  assert(sentenceHtml.includes('class="sentence-edit"'),'word rows expose sentence editing');assert(sentenceHtml.includes('data-sentence="a"'));assert(sentenceHtml.includes('A &lt;quoted&gt; &amp; long sentence.'),'sentence text is escaped in the editor');
+  await t.updateWordField('a',{sentence:'Edited complete sentence.'});assert.deepStrictEqual(clone(calls.updates.at(-1)),['a',{sentence:'Edited complete sentence.'}]);assert.equal(data.words.find(w=>w.id==='a').sentence,'Edited complete sentence.');assert(document.getElementById('toast').textContent.includes('词条已更新'));
+  await t.updateWordField('a',{sentence:''});assert.equal(data.words.find(w=>w.id==='a').sentence,'','sentence can be cleared');data.words.find(w=>w.id==='a').sentence='A <quoted> & long sentence.';
   await click({action:'filter-video',video:'youtube:abc'});data.words=data.words.filter(w=>!['a','b'].includes(w.id));await t.refresh();t.renderWords();assert.equal(t.filteredWords().length,4,'deleted video resets stale selection');
   data.words=[];await t.refresh();t.renderWords();const beforeCopy=clipboard.length;await t.copyWords();assert.equal(clipboard.length,beforeCopy);assert(document.getElementById('app').innerHTML.includes('data-action="copy-all" disabled'));assert(document.getElementById('toast').textContent.includes('没有可复制'));
   data.settings={...data.settings,translationProvider:'google',openaiEndpoint:'https://api.openai.com/v1/chat/completions',openaiModel:'gpt-4o-mini',microsoftRegion:'',libreEndpoint:'https://libretranslate.com/translate'};await t.refresh();t.renderSettings();

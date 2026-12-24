@@ -20,6 +20,7 @@ const call=(method,...args)=>new Promise((resolve,reject)=>listener({type:'pv-da
   await assert.rejects(call('importState',{version:1,words:[{text:''}]}));assert.equal((await call('getState')).words.length,30);
   await call('importState',{version:1,words:[{text:'new',url:'javascript:alert(1)',tags:['test']},{text:'word0'}]});s=await call('getState');assert.equal(s.words.length,31);assert.equal(s.words.at(-1).url,'');
   await call('updateWord',w.id,{tags:['旅行'],level:'C1',difficult:true});s=await call('getState');assert.equal(s.words[0].level,'C1');assert.equal(s.words[0].tags[0],'旅行');
+  await call('updateWord',w.id,{sentence:'A complete sentence across cues.'});s=await call('getState');assert.equal(s.words[0].sentence,'A complete sentence across cues.','sentence edits persist');assert.equal(s.words[0].level,'C1','sentence edits preserve other word fields');
   await call('saveSettings',{toolbarPosition:{x:.25,y:.75}});s=await call('getState');assert.equal(s.settings.toolbarPosition.x,.25);assert.equal(s.settings.toolbarPosition.y,.75);
   await call('saveSettings',{toolbarPosition:{x:NaN,y:1}});assert.equal((await call('getState')).settings.toolbarPosition.x,.25,'invalid positions cannot corrupt saved layout');
   await call('saveSettings',{toolbarPosition:{x:-2,y:4}});s=await call('getState');assert.equal(s.settings.toolbarPosition.x,0);assert.equal(s.settings.toolbarPosition.y,1);
