@@ -19,6 +19,7 @@
 - 原文字幕分词点击查词、多词选择、发音、近义词、上下文收藏；已收藏词和本地短语表高亮。
 - 长句跨多个字幕条时自动拼接成完整原句，保存到单词卡片和词库；词库中可直接编辑或补充每条词条的原句。
 - 独立的「翻译设置」页面：支持 Google 免费接口、DeepSeek API、OpenAI 兼容 API、Microsoft Translator、DeepL API 和 LibreTranslate，可查看每个接口的地址、认证方式和请求格式；API Key 单独保存在本机扩展存储中，不会进入词库或 JSON 备份。
+- 可选的 GitHub 同步（默认关闭）：使用自己的私有仓库和细粒度 Token，在不同设备之间同步词库、原句、进度和偏好设置；不需要 GitHub 密码，Token 和翻译 API Key 不会同步；关闭后只保存在本机。
 - 跟读句末暂停、难词/短语条件暂停、收藏回放、收藏词自动慢放及恢复原速、快捷键、字幕样式、影院显示和隐藏 Prime X-Ray。
 - 学习工具条支持拖动，并记住上次位置；单词卡片跟随工具条，底部空间不足时翻到上方，并限制在可视区域边缘内，避免溢出。
 - 工具条「⚙」或学习中心均可调节单词卡片背景透明度（0–100%），设置自动记忆，不改变字幕和文字透明度。
@@ -53,6 +54,19 @@
 
 DeepSeek、Microsoft Translator、DeepL 通常需要自行申请 API Key；OpenAI 兼容接口和 LibreTranslate 的 Key 可以留空（取决于服务端要求）。自定义 OpenAI 兼容或 LibreTranslate 接口地址时，Chrome/Edge 会在保存设置时请求该域名的访问权限。API Key 只保存在本机，升级前单独保存的 DeepSeek Key 会自动迁移；JSON 备份不包含 Key，恢复备份后需要重新填写。
 
+### GitHub 同步（可选，默认关闭）
+
+默认只保存在本机，不会连接 GitHub。学习中心左侧有独立的「同步设置」菜单；只有勾选「启用 GitHub 同步」、保存设置并点击「立即同步」才会读写 GitHub。关闭同步后扩展不再访问 GitHub，也不会删除 GitHub 上已经保存的同步文件。
+
+配置步骤：
+
+1. 在 GitHub 创建**私有仓库**，例如 `LocalVocabSync`。不要使用公开仓库，因为词库、原句和视频网址会保存在该仓库中。
+2. 创建一个 **Fine-grained Personal Access Token**，Repository access 只选择这个同步仓库，Repository permissions → Contents 设为 `Read and write`。
+3. 在「同步设置」填入仓库 `owner/repo`、分支（默认 `main`）和同步文件路径（默认 `sync/localvocab.json`），保存 Token 和设置，然后点击「立即同步」。
+4. 其他设备使用同一仓库、分支、路径和各自创建的受限 Token。同步时会合并词库、活动进度和设置，删除操作通过删除标记同步；不会同步翻译 API Key 或 GitHub Token。
+
+Token 只保存在本机扩展存储，不会进入同步文件或 JSON 备份。当前版本使用 GitHub Contents API，同步文件上限约 900 KB；如果词库很大，请先导出 JSON 备份。GitHub 同步是手动触发，不是实时同步。
+
 默认快捷键（在设置里可修改）：
 
 | 动作 | 快捷键 |
@@ -76,13 +90,15 @@ DeepSeek、Microsoft Translator、DeepL 通常需要自行申请 API Key；OpenA
 - 内置 Word Atlas 的 7,298 个词头的 A1–C2 参考等级（CC BY 4.0，已保留署名）。这些是 AI 生成的估计难度，未经逐条人工审校，不是官方认证分级；未收录词标注「未分级」。可在词库手工调整等级，用于慢放和条件暂停。短语识别使用有限的本地词组表，不是完整语义分析模型。来源和修改详见 THIRD_PARTY_NOTICES.md。
 - 发音使用浏览器语音合成；可用语音取决于系统安装的语音包。需要联网的语音由系统/浏览器决定。
 - 当前交付桌面 Chromium 版本，未交付 Firefox / Android 安装包。
-- 不包含账号、会员、Google Drive 同步。更换设备请导出 JSON，在另一设备导入。已有同语言同词条的导入不会覆盖本地内容；活动按日期取较大值，避免重复计数。
+- 不包含扩展自带账号、会员或 Google Drive 同步。可选使用自己的私有 GitHub 仓库和细粒度 Token 手动同步；没有配置或关闭同步时仍通过 JSON 备份迁移数据。已有同语言同词条的导入不会覆盖本地内容；活动按日期取较大值，避免重复计数。
 
 ## 数据与隐私
 
 词库、设置和学习记录保存于 `chrome.storage.local`。卸载扩展或清除扩展数据可能丢失，请定期备份。
 
 句子翻译会将原句及语言发送到当前选择的翻译服务：Google 翻译（`translate.googleapis.com`）、DeepSeek API（`api.deepseek.com`）、OpenAI 兼容接口、Microsoft Translator（`api.cognitive.microsofttranslator.com`）、DeepL（`api.deepl.com` / `api-free.deepl.com`）或 LibreTranslate；英文单词查询会将词头发送到 `api.dictionaryapi.dev`。没有开发者自建数据收集服务器。页面桥接仅观察字幕和 YouTube 播放器响应，限制读取大小，不读取或上传网站账号信息。浏览器权限用于读取所支持视频页字幕、获取字幕轨道及提供翻译词典服务；自定义翻译接口只会在用户保存设置并授权对应 HTTPS 域名后访问。翻译接口的 API Key 单独保存在 `chrome.storage.local` 中，仅由扩展后台用于请求对应服务，不会写入词库、随查询发送给页面，也不会进入 JSON 备份。
+
+如果启用 GitHub 同步并点击「立即同步」，扩展会访问 `api.github.com`，读写你指定的私有仓库同步文件；关闭同步后不会请求 GitHub。同步文件会包含词库、原句、视频网址和学习进度，请把同步仓库设为私有。GitHub Token 单独保存在 `chrome.storage.local` 中，不会写入同步文件、词库或 JSON 备份。
 
 JSON 导入前会验证全部词条，验证失败不会部分写入；同一扩展内的数据写入由 service worker 串行处理，避免多标签页收藏互相覆盖。备份本身包含你收藏的视频网址和原句，请保存在自己的设备上。
 

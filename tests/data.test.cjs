@@ -4,12 +4,12 @@ const assert=require('node:assert/strict');
 const {webcrypto}=require('node:crypto');
 let store={}, listener;
 const chrome={storage:{local:{get:async key=>Array.isArray(key)?Object.fromEntries(key.map(k=>[k,store[k]])):{[key]:store[key]},set:async value=>{Object.assign(store,structuredClone(value));},remove:async key=>{for(const k of Array.isArray(key)?key:[key])delete store[k];}}},runtime:{onMessage:{addListener(fn){listener=fn;}},getURL:p=>'chrome-extension://test/'+p},tabs:{create:async()=>({})}};
-const context=vm.createContext({chrome,crypto:webcrypto,structuredClone,URL,URLSearchParams,AbortSignal,console,fetch:async()=>{throw Error('offline');}});
+const context=vm.createContext({chrome,crypto:webcrypto,structuredClone,URL,URLSearchParams,AbortSignal,console,btoa,atob,TextEncoder,TextDecoder,fetch:async()=>{throw Error('offline');}});
 context.importScripts=path=>vm.runInContext(fs.readFileSync(path,'utf8'),context);
 vm.runInContext(fs.readFileSync('background.js','utf8'),context);
 const call=(method,...args)=>new Promise((resolve,reject)=>listener({type:'pv-data',method,args},{},r=>r.ok?resolve(r.value):reject(Error(r.error))));
 (async()=>{
-  const initial=await call('getState');assert.equal(initial.words.length,0);assert.equal(initial.settings.dailyNew,20);assert.equal(initial.settings.cardTransparency,4);
+  const initial=await call('getState');assert.equal(initial.words.length,0);assert.equal(initial.settings.dailyNew,20);assert.equal(initial.settings.cardTransparency,4);assert.equal(initial.settings.githubSyncEnabled,false,'GitHub sync is opt-in and off by default');assert.equal(initial.settings.githubSyncBranch,'main');assert.equal((await call('githubSyncStatus')).configured,false);
   const created=await Promise.all(Array.from({length:30},(_,i)=>call('addWord',{text:'word'+i,translation:'释义',sentence:'context',url:'https://www.youtube.com/watch?v=test',time:42})));
   assert.equal((await call('getState')).words.length,30,'concurrent saves must not lose words');
   await call('addWord',{text:'WORD0',language:'en'});assert.equal((await call('getState')).words.length,30,'deduplicate case insensitively');
@@ -132,5 +132,49 @@ const call=(method,...args)=>new Promise((resolve,reject)=>listener({type:'pv-da
   result=await translateText('Libre test');
   assert.equal(result.ok,true);assert.equal(result.text,'Libre译文');assert.equal(captured.url,'https://translate.example.com/translate');
   const libreForm=new URLSearchParams(captured.options.body);assert.equal(libreForm.get('q'),'Libre test');assert.equal(libreForm.get('source'),'en');assert.equal(libreForm.get('target'),'zh');assert.equal(libreForm.get('format'),'text');assert.equal(libreForm.get('api_key'),'libre-key-123');
-  console.log('PASS: default state, 30 concurrent saves, deduplication, SRS, learned exclusion, activity, validation, backup roundtrip, tags, deletion, dictionary fallback, six translation providers and secret isolation');
+  const syncNow=()=>new Promise(resolve=>listener({type:'githubSync'},{},resolve));
+  let githubPut=null;
+  const githubMocks=(remoteText=null,sha='sha1',privateRepo=true)=>{
+    context.fetch=async(url,options={})=>{
+      const value=String(url);
+      if(value==='https://api.github.com/repos/czczz/LocalVocabSync')return {ok:true,status:200,text:async()=>JSON.stringify({private:privateRepo,default_branch:'main',size:remoteText===null?0:10})};
+      if(value.includes('/contents/sync/localvocab.json')&&options.method==='PUT'){githubPut=JSON.parse(options.body);return {ok:true,status:201,text:async()=>'{}'};}
+      if(value.includes('/contents/sync/localvocab.json')){
+        if(remoteText===null)return {ok:false,status:404,text:async()=>'{}'};
+        return {ok:true,status:200,text:async()=>JSON.stringify({type:'file',size:Buffer.byteLength(remoteText),content:Buffer.from(remoteText).toString('base64'),sha})};
+      }
+      throw Error('Unexpected GitHub request: '+value);
+    };
+  };
+  const beforeGithubSettings=(await call('getState')).settingsUpdatedAt;
+  await call('saveSettings',{githubSyncEnabled:true,githubSyncRepo:'czczz/LocalVocabSync',githubSyncBranch:'main',githubSyncPath:'sync/localvocab.json'});
+  await call('saveSettings',{githubSyncRepo:'invalid repo'});assert.equal((await call('getState')).settings.githubSyncRepo,'czczz/LocalVocabSync','invalid sync repo is ignored');
+  assert.equal((await call('getState')).settingsUpdatedAt,beforeGithubSettings,'sync-only settings do not bump synced preference timestamp');
+  await assert.rejects(call('saveGithubToken','short'));
+  const ghToken='github_pat_1234567890abcdefghijklmnop';
+  await call('saveGithubToken',ghToken);assert.equal((await call('githubSyncStatus')).configured,true);
+  assert.ok(!JSON.stringify(await call('getState')).includes(ghToken));assert.ok(!JSON.stringify(await call('exportState')).includes(ghToken),'GitHub token is excluded from backups');
+  githubMocks(null);let response=await syncNow();assert.equal(response.ok,true);assert.ok((await call('githubSyncStatus')).lastSyncAt>0);assert.equal(githubPut.branch,undefined,'empty repositories create the initial commit on the default branch');
+  let pushed=JSON.parse(Buffer.from(githubPut.content,'base64').toString('utf8'));
+  assert.ok(Array.isArray(pushed.words)&&pushed.words.length>0);assert.equal(pushed.settings.githubSyncEnabled,undefined,'sync file excludes device-local GitHub settings');assert.equal(pushed.settings.githubSyncRepo,undefined);assert.ok(!JSON.stringify(pushed).includes(ghToken));
+  const remoteState=JSON.parse(JSON.stringify(await call('exportState')));
+  for(const key of ['githubSyncEnabled','githubSyncRepo','githubSyncBranch','githubSyncPath'])delete remoteState.settings[key];
+  remoteState.settings.dailyGoal=42;remoteState.settingsUpdatedAt=Date.now()+100000;
+  remoteState.words.push({id:'remote-only',text:'remoteonlyword',translation:'远端词',language:'en',createdAt:Date.now(),updatedAt:Date.now()});
+  githubMocks(JSON.stringify(remoteState),'sha2');githubPut=null;response=await syncNow();assert.equal(response.ok,true);
+  let merged=await call('getState');assert.equal(merged.settings.dailyGoal,42,'newer remote settings merge into local state');assert.ok(merged.words.some(w=>w.text==='remoteonlyword'),'remote words merge into local library');assert.equal(merged.settings.githubSyncEnabled,true);assert.equal(merged.settings.githubSyncRepo,'czczz/LocalVocabSync');
+  pushed=JSON.parse(Buffer.from(githubPut.content,'base64').toString('utf8'));assert.ok(pushed.words.some(w=>w.text==='remoteonlyword'));assert.equal(pushed.settings.dailyGoal,42);assert.equal(githubPut.branch,'main');assert.equal(githubPut.sha,'sha2');
+  const deleted=await call('addWord',{text:'tombstonecheck',language:'en',translation:'待删除'});await call('removeWord',deleted.id);
+  const tombstoneKey='en:tombstonecheck';assert.ok((await call('getState')).tombstones[tombstoneKey]>0);
+  const remoteDeletion=JSON.parse(JSON.stringify(await call('exportState')));
+  for(const key of ['githubSyncEnabled','githubSyncRepo','githubSyncBranch','githubSyncPath'])delete remoteDeletion.settings[key];
+  delete remoteDeletion.tombstones[tombstoneKey];remoteDeletion.words.push({...deleted,updatedAt:1,createdAt:1,srs:{...deleted.srs,lastReview:0}});
+  githubMocks(JSON.stringify(remoteDeletion),'sha3');githubPut=null;response=await syncNow();assert.equal(response.ok,true);
+  const afterDeletion=await call('getState');assert.ok(!afterDeletion.words.some(w=>w.text==='tombstonecheck'),'local tombstone prevents a remote old copy resurrecting the word');
+  pushed=JSON.parse(Buffer.from(githubPut.content,'base64').toString('utf8'));assert.ok(!pushed.words.some(w=>w.text==='tombstonecheck'));assert.ok(pushed.tombstones[tombstoneKey]>0);
+  await call('saveSettings',{githubSyncEnabled:false});let networkCalls=0;context.fetch=async()=>{networkCalls++;throw Error('unexpected network');};
+  response=await syncNow();assert.equal(response.ok,false);assert.match(response.error,/未启用/);assert.equal(networkCalls,0,'disabled sync makes no GitHub requests');assert.match((await call('githubSyncStatus')).lastError,/未启用/);
+  await call('saveSettings',{githubSyncEnabled:true});githubMocks(null,'sha',false);githubPut=null;response=await syncNow();assert.equal(response.ok,false);assert.match(response.error,/私有仓库/);assert.equal(githubPut,null,'public repositories are rejected');
+  await call('clearGithubToken');assert.equal((await call('githubSyncStatus')).configured,false);assert.equal(store.localvocabGithubSyncToken,undefined);
+  console.log('PASS: default state, 30 concurrent saves, deduplication, SRS, learned exclusion, activity, validation, backup roundtrip, tags, deletion, dictionary fallback, six translation providers, secret isolation, optional GitHub sync and merge/tombstone handling');
 })().catch(e=>{console.error(e);process.exitCode=1;});

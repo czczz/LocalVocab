@@ -6,16 +6,25 @@ const TRANSLATION_SECRET_KEY = 'localvocabTranslationKeys';
 const LEGACY_TRANSLATION_SECRET_KEY = 'localvocabTranslationKey';
 const TRANSLATION_PROVIDERS = ['google','deepseek','openai','microsoft','deepl','libre'];
 const SECRET_PROVIDERS = ['deepseek','openai','microsoft','deepl','libre'];
+const GITHUB_TOKEN_KEY = 'localvocabGithubSyncToken';
+const GITHUB_META_KEY = 'localvocabGithubSyncMeta';
+const GITHUB_SETTING_KEYS = ['githubSyncEnabled','githubSyncRepo','githubSyncBranch','githubSyncPath'];
 const DAY = 86400000;
 let mutationQueue = Promise.resolve();
 const bounded = (v,min,max,fallback) => Number.isFinite(Number(v)) ? Math.max(min,Math.min(max,Number(v))) : fallback;
 const str = (v,max=10000) => typeof v === 'string' ? v.slice(0,max) : '';
 const safeUrl = value => {try {const u=new URL(value);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}};
 const httpsUrl = value => {try {const u=new URL(value);return u.protocol==='https:' && !u.username && !u.password && u.href.length<=2048 ? u.href : '';}catch{return '';}};
+const githubRepoPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const githubBranchPattern = /^(?![-/])[A-Za-z0-9._/-]{1,255}$/;
+function githubPath(value){const path=str(value,500).trim().replace(/^\.\/+/,'').replace(/^\/+/,'');if(!path||path.includes('\\')||path.split('/').some(segment=>!segment||segment==='..'))return '';return path;}
+function wordKey(word){return `${word.language||'en'}:${String(word.text||'').toLocaleLowerCase()}`;}
+function wordTimestamp(word){return Number(word.updatedAt)||Number(word.srs?.lastReview)||Number(word.createdAt)||0;}
+function stripGithubSettings(settings){const result={...(settings||{})};for(const key of GITHUB_SETTING_KEYS)delete result[key];return result;}
 function cleanWord(input) {
   if (!input || typeof input !== 'object' || !str(input.text,200).trim()) throw new Error('词条缺少有效文本');
   const s = input.srs || {};
-  return {id:str(input.id,100)||crypto.randomUUID(),text:str(input.text,200).trim(),translation:str(input.translation,4000),phonetic:str(input.phonetic,200),level:['A1','A2','B1','B2','C1','C2'].includes(input.level)?input.level:'',synonyms:Array.isArray(input.synonyms)?input.synonyms.slice(0,12).map(x=>str(x,100)):[],type:['word','idiom','phrasal','collocation'].includes(input.type)?input.type:'word',sentence:str(input.sentence),url:safeUrl(input.url),videoTitle:str(input.videoTitle,300).trim(),time:bounded(input.time,0,1e8,0),language:str(input.language,30)||'en',createdAt:bounded(input.createdAt,0,9e15,Date.now()),tags:Array.isArray(input.tags)?input.tags.slice(0,30).map(x=>str(x,80)):[],difficult:!!input.difficult,srs:{due:s.due===null?null:bounded(s.due,0,9e15,Date.now()),interval:bounded(s.interval,0,36500,0),ease:bounded(s.ease,1.3,3.5,2.5),repetitions:bounded(s.repetitions,0,1e6,0),lapses:bounded(s.lapses,0,1e6,0),lastReview:bounded(s.lastReview,0,9e15,0)}};
+  return {id:str(input.id,100)||crypto.randomUUID(),text:str(input.text,200).trim(),translation:str(input.translation,4000),phonetic:str(input.phonetic,200),level:['A1','A2','B1','B2','C1','C2'].includes(input.level)?input.level:'',synonyms:Array.isArray(input.synonyms)?input.synonyms.slice(0,12).map(x=>str(x,100)):[],type:['word','idiom','phrasal','collocation'].includes(input.type)?input.type:'word',sentence:str(input.sentence),url:safeUrl(input.url),videoTitle:str(input.videoTitle,300).trim(),time:bounded(input.time,0,1e8,0),language:str(input.language,30)||'en',createdAt:bounded(input.createdAt,0,9e15,Date.now()),updatedAt:bounded(input.updatedAt,0,9e15,0),tags:Array.isArray(input.tags)?input.tags.slice(0,30).map(x=>str(x,80)):[],difficult:!!input.difficult,srs:{due:s.due===null?null:bounded(s.due,0,9e15,Date.now()),interval:bounded(s.interval,0,36500,0),ease:bounded(s.ease,1.3,3.5,2.5),repetitions:bounded(s.repetitions,0,1e6,0),lapses:bounded(s.lapses,0,1e6,0),lastReview:bounded(s.lastReview,0,9e15,0)}};
 }
 function cleanSettings(patch,old) {
   if(!patch || typeof patch!=='object') throw new Error('设置格式无效');
@@ -26,6 +35,10 @@ function cleanSettings(patch,old) {
   if(typeof patch.openaiModel==='string'){const value=patch.openaiModel.trim().slice(0,120);if(value)result.openaiModel=value;}
   if(typeof patch.microsoftRegion==='string' && /^[a-zA-Z0-9-]{0,64}$/.test(patch.microsoftRegion.trim()))result.microsoftRegion=patch.microsoftRegion.trim();
   if(typeof patch.libreEndpoint==='string'){const value=httpsUrl(patch.libreEndpoint);if(value)result.libreEndpoint=value;}
+  if('githubSyncEnabled' in patch)result.githubSyncEnabled=!!patch.githubSyncEnabled;
+  if(typeof patch.githubSyncRepo==='string'){const value=patch.githubSyncRepo.trim();if(!value||githubRepoPattern.test(value))result.githubSyncRepo=value;}
+  if(typeof patch.githubSyncBranch==='string'){const value=patch.githubSyncBranch.trim();if(githubBranchPattern.test(value)&&!value.includes('..'))result.githubSyncBranch=value;}
+  if(typeof patch.githubSyncPath==='string'){const value=githubPath(patch.githubSyncPath);if(value)result.githubSyncPath=value;}
   for (const k of ['shadowing','smartPause','replayOnSave','autoSlow','cinema','hideXray']) if(k in patch) result[k]=!!patch[k];
   for (const [k,min,max] of [['fontSize',12,64],['subtitleBottom',0,70],['cardTransparency',0,100],['replaySeconds',2,8],['slowRate',.5,.9],['dailyNew',0,500],['reviewLimit',1,1000],['dailyGoal',1,1000]]) if(k in patch) result[k]=bounded(patch[k],min,max,old[k]);
   for (const k of ['subtitleColor','translationColor']) if(/^#[a-f\d]{6}$/i.test(patch[k]||'')) result[k]=patch[k];
@@ -78,21 +91,37 @@ async function translationSecretOperation(method,args){
   }
   throw new Error('未知翻译凭据操作');
 }
+async function getGithubToken(){const stored=await chrome.storage.local.get(GITHUB_TOKEN_KEY);return typeof stored[GITHUB_TOKEN_KEY]==='string'?stored[GITHUB_TOKEN_KEY].trim():'';}
+async function getGithubMeta(){const stored=await chrome.storage.local.get(GITHUB_META_KEY),meta=stored[GITHUB_META_KEY];return meta&&typeof meta==='object'?{lastSyncAt:bounded(meta.lastSyncAt,0,9e15,0),lastError:str(meta.lastError,300)}:{lastSyncAt:0,lastError:''};}
+async function githubSecretOperation(method,args){
+  if(method==='githubSyncStatus'){const token=await getGithubToken(),meta=await getGithubMeta();return {configured:!!token,lastSyncAt:meta.lastSyncAt,lastError:meta.lastError};}
+  if(method==='saveGithubToken'){
+    const token=typeof args[0]==='string'?args[0].trim():'';
+    if(!/^[\x21-\x7e]{20,1024}$/.test(token))throw new Error('请输入有效的 GitHub Token（20–1024 个可见字符，不含空格）');
+    await chrome.storage.local.set({[GITHUB_TOKEN_KEY]:token});
+    const meta=await getGithubMeta();
+    await chrome.storage.local.set({[GITHUB_META_KEY]:{...meta,lastError:''}});
+    return {configured:true};
+  }
+  if(method==='clearGithubToken'){await chrome.storage.local.remove([GITHUB_TOKEN_KEY,GITHUB_META_KEY]);return {configured:false};}
+  throw new Error('未知 GitHub 凭据操作');
+}
 async function dataOperation(method,args){
   if(['translationStatus','saveTranslationKey','clearTranslationKey'].includes(method))return translationSecretOperation(method,args);
+  if(['githubSyncStatus','saveGithubToken','clearGithubToken'].includes(method))return githubSecretOperation(method,args);
   const s=await getState(); let value;
   switch(method){
     case 'getState': case 'exportState': return s;
-    case 'saveSettings':s.settings=cleanSettings(args[0],s.settings);value=s.settings;break;
-    case 'addWord': {const w=cleanWord(args[0]);const existing=s.words.find(x=>x.language===w.language && x.text.toLocaleLowerCase()===w.text.toLocaleLowerCase()); if(existing){value=existing;}else{s.words.push(w);value=w;}break;}
-    case 'removeWord':s.words=s.words.filter(w=>w.id!==args[0]);value=true;break;
-    case 'updateWord': {const i=s.words.findIndex(w=>w.id===args[0]);if(i<0)throw new Error('词条不存在');s.words[i]=cleanWord({...s.words[i],...args[1],id:s.words[i].id});value=s.words[i];break;}
+    case 'saveSettings':{const before=JSON.stringify(stripGithubSettings(s.settings));s.settings=cleanSettings(args[0],s.settings);if(JSON.stringify(stripGithubSettings(s.settings))!==before)s.settingsUpdatedAt=Date.now();value=s.settings;break;}
+    case 'addWord': {const w=cleanWord(args[0]);const existing=s.words.find(x=>x.language===w.language && x.text.toLocaleLowerCase()===w.text.toLocaleLowerCase()); if(existing){value=existing;}else{w.updatedAt=Date.now();s.words.push(w);value=w;}delete s.tombstones[wordKey(w)];break;}
+    case 'removeWord':{const word=s.words.find(w=>w.id===args[0]);if(word)s.tombstones[wordKey(word)]=Date.now();s.words=s.words.filter(w=>w.id!==args[0]);value=true;break;}
+    case 'updateWord': {const i=s.words.findIndex(w=>w.id===args[0]);if(i<0)throw new Error('词条不存在');s.words[i]=cleanWord({...s.words[i],...args[1],id:s.words[i].id,updatedAt:Date.now()});value=s.words[i];break;}
     case 'reviewWord': {const w=s.words.find(w=>w.id===args[0]);if(!w)throw new Error('词条不存在');const rating=String(args[1]).toLowerCase();if(!['again','hard','good','easy','learned'].includes(rating))throw new Error('无效复习评分'); const r=w.srs || cleanWord(w).srs;const now=Date.now();const first=!r.lastReview;
       if(rating==='learned'){r.due=null;r.interval=0;r.repetitions++;}
       else if(rating==='again'){r.interval=0;r.due=now+60000;r.ease=Math.max(1.3,r.ease-.2);r.repetitions=0;r.lapses++;}
-      else {if(rating==='hard'){r.interval=r.interval?Math.max(1,r.interval*1.2):1;r.ease=Math.max(1.3,r.ease-.15);}if(rating==='good')r.interval=r.repetitions===0?1:r.repetitions===1?3:Math.max(1,r.interval*r.ease);if(rating==='easy'){r.interval=r.interval?Math.max(4,r.interval*r.ease*1.3):4;r.ease=Math.min(3.5,r.ease+.15);}r.interval=Math.round(r.interval*100)/100;r.due=now+r.interval*DAY;r.repetitions++;}r.lastReview=now;w.srs=r;activity(s,'reviews');if(first)activity(s,'learned');value=w;break;}
+      else {if(rating==='hard'){r.interval=r.interval?Math.max(1,r.interval*1.2):1;r.ease=Math.max(1.3,r.ease-.15);}if(rating==='good')r.interval=r.repetitions===0?1:r.repetitions===1?3:Math.max(1,r.interval*r.ease);if(rating==='easy'){r.interval=r.interval?Math.max(4,r.interval*r.ease*1.3):4;r.ease=Math.min(3.5,r.ease+.15);}r.interval=Math.round(r.interval*100)/100;r.due=now+r.interval*DAY;r.repetitions++;}r.lastReview=now;w.srs=r;w.updatedAt=now;activity(s,'reviews');if(first)activity(s,'learned');value=w;break;}
     case 'recordActivity':activity(s,args[0],args[1]);value=s.activity;break;
-    case 'importState': {const incoming=args[0];if(!incoming || incoming.version!==1 || !Array.isArray(incoming.words) || incoming.words.length>100000)throw new Error('请选择有效的词映 JSON 备份（version: 1）');const words=incoming.words.map(cleanWord);const keys=new Set(s.words.map(w=>`${w.language}:${w.text.toLowerCase()}`));const ids=new Set(s.words.map(w=>w.id));let added=0;for(const w of words){const key=`${w.language}:${w.text.toLowerCase()}`;if(!keys.has(key)){if(ids.has(w.id))w.id=crypto.randomUUID();s.words.push(w);keys.add(key);ids.add(w.id);added++;}}if(incoming.settings)s.settings=cleanSettings(incoming.settings,s.settings);if(incoming.activity && typeof incoming.activity==='object')for(const [date,a] of Object.entries(incoming.activity)){if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&a&&typeof a==='object'){const current=s.activity[date]||{};s.activity[date]={reviews:Math.max(Number(current.reviews)||0,bounded(a.reviews,0,1e7,0)),learned:Math.max(Number(current.learned)||0,bounded(a.learned,0,1e7,0))};}}value={added,total:s.words.length};break;}
+    case 'importState': {const incoming=args[0];if(!incoming || incoming.version!==1 || !Array.isArray(incoming.words) || incoming.words.length>100000)throw new Error('请选择有效的词映 JSON 备份（version: 1）');const words=incoming.words.map(cleanWord);const keys=new Set(s.words.map(w=>`${w.language}:${w.text.toLowerCase()}`));const ids=new Set(s.words.map(w=>w.id));let added=0;for(const w of words){const key=`${w.language}:${w.text.toLowerCase()}`;if(!keys.has(key)){if(ids.has(w.id))w.id=crypto.randomUUID();s.words.push(w);keys.add(key);ids.add(w.id);added++;}}if(incoming.settings){const localGithub=Object.fromEntries(GITHUB_SETTING_KEYS.map(k=>[k,s.settings[k]]));s.settings=cleanSettings(incoming.settings,s.settings);for(const k of GITHUB_SETTING_KEYS)s.settings[k]=localGithub[k];s.settingsUpdatedAt=Date.now();}if(incoming.tombstones && typeof incoming.tombstones==='object' && !Array.isArray(incoming.tombstones))for(const [key,time] of Object.entries(incoming.tombstones)){const stamp=bounded(time,0,9e15,0);if(key.length<=512&&stamp>(s.tombstones[key]||0))s.tombstones[key]=stamp;}if(incoming.activity && typeof incoming.activity==='object')for(const [date,a] of Object.entries(incoming.activity)){if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&a&&typeof a==='object'){const current=s.activity[date]||{};s.activity[date]={reviews:Math.max(Number(current.reviews)||0,bounded(a.reviews,0,1e7,0)),learned:Math.max(Number(current.learned)||0,bounded(a.learned,0,1e7,0))};}}value={added,total:s.words.length};break;}
     default:throw new Error('未知数据操作');
   }
   await chrome.storage.local.set({[STORAGE_KEY]:s});translationSettingsCache=undefined;return value;
@@ -221,13 +250,129 @@ async function lookup(message){
   return {ok:true,text,translation:translated||`[英文释义 · 翻译不可用] ${definition}`,phonetic,level:(message.source||'en').startsWith('en')?(globalThis.PV_CEFR?.[text.toLowerCase()]||''):'',synonyms,type:/\s/.test(text)?'collocation':'word'};
 }
 function allowedTrack(raw){try{const u=new URL(raw);if(u.protocol!=='https:')return false;const hosts=['youtube.com','netflix.com','nflxvideo.net','primevideo.com','amazon.com','amazon.co.uk','amazon.de','pv-cdn.net'];return hosts.some(h=>u.hostname===h||u.hostname.endsWith('.'+h));}catch{return false;}}
+function encodeBase64Utf8(text){const bytes=new TextEncoder().encode(text);let binary='';for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(binary);}
+function decodeBase64Utf8(value){const binary=atob(String(value||'').replace(/\s+/g,''));const bytes=Uint8Array.from(binary,char=>char.charCodeAt(0));return new TextDecoder().decode(bytes);}
+function githubErrorMessage(status){
+  if(status===401)return 'GitHub Token 无效或已过期';
+  if(status===403)return 'GitHub Token 权限不足或 API 访问受限';
+  if(status===404)return '找不到 GitHub 仓库、分支或同步文件';
+  if(status===409)return 'GitHub 同步文件已被其他设备修改';
+  if(status===422)return 'GitHub 拒绝请求，请检查仓库、分支和同步文件路径';
+  if(status>=500)return `GitHub 服务暂时不可用（HTTP ${status}）`;
+  return `GitHub 服务返回 ${status}`;
+}
+async function githubRequest(url,options={}){
+  let response;
+  try{response=await fetch(url,{...options,credentials:'omit',headers:{Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',...options.headers},signal:AbortSignal.timeout(20000)});}
+  catch(error){if(error?.name==='TimeoutError'||error?.name==='AbortError')throw new Error('GitHub 请求超时，请稍后重试');throw new Error('无法连接 GitHub，请检查网络或代理');}
+  let text='';try{text=await response.text();}catch{throw new Error('GitHub 返回了无法读取的响应');}
+  return {ok:response.ok,status:response.status,text};
+}
+function parseGithubJson(result){try{return JSON.parse(result.text||'{}');}catch{throw new Error('GitHub 返回了无法解析的响应');}}
+async function githubRepoInfo(repo,token){
+  const [owner,name]=repo.split('/');
+  const result=await githubRequest(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,{headers:{Authorization:`Bearer ${token}`}});
+  if(!result.ok)throw new Error(result.status===404?'找不到 GitHub 仓库或无权限访问':githubErrorMessage(result.status));
+  const data=parseGithubJson(result);
+  if(data.private!==true)throw new Error('同步仓库必须是私有仓库，避免词库和原句公开');
+  return data;
+}
+async function githubReadFile(repo,branch,path,token){
+  const [owner,name]=repo.split('/');
+  const url=`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(branch)}`;
+  const result=await githubRequest(url,{headers:{Authorization:`Bearer ${token}`}});
+  if(result.status===404)return null;
+  if(!result.ok)throw new Error(githubErrorMessage(result.status));
+  const data=parseGithubJson(result);
+  if(Number(data.size)>1048576)throw new Error('GitHub 同步文件超过 1 MB，当前版本无法读取');
+  if(data.type!=='file'||typeof data.content!=='string')throw new Error('GitHub 同步路径不是可读取的文件');
+  return {sha:data.sha,text:decodeBase64Utf8(data.content)};
+}
+async function githubWriteFile(repo,branch,path,content,sha,token){
+  const [owner,name]=repo.split('/');
+  const url=`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
+  const body={message:'Sync LocalVocab data',content:encodeBase64Utf8(content)};
+  if(branch)body.branch=branch;
+  if(sha)body.sha=sha;
+  return githubRequest(url,{method:'PUT',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body)});
+}
+function cleanRemoteSyncState(raw){
+  if(!raw||typeof raw!=='object'||raw.version!==1||!Array.isArray(raw.words)||raw.words.length>100000)throw new Error('GitHub 同步文件格式无效');
+  const defaults=PV.normalize({}).settings,hasSettings=raw.settings&&typeof raw.settings==='object'&&!Array.isArray(raw.settings);
+  const settings=hasSettings?cleanSettings(raw.settings,defaults):structuredClone(defaults);
+  const activity={};
+  if(raw.activity&&typeof raw.activity==='object'&&!Array.isArray(raw.activity))for(const [date,value] of Object.entries(raw.activity)){if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&value&&typeof value==='object')activity[date]={reviews:bounded(value.reviews,0,1e7,0),learned:bounded(value.learned,0,1e7,0)};}
+  const tombstones={};
+  if(raw.tombstones&&typeof raw.tombstones==='object'&&!Array.isArray(raw.tombstones))for(const [key,time] of Object.entries(raw.tombstones)){const stamp=bounded(time,0,9e15,0);if(key.length<=512&&stamp>0)tombstones[key]=stamp;}
+  return {version:1,words:raw.words.map(cleanWord),settings,activity,tombstones,settingsUpdatedAt:hasSettings?bounded(raw.settingsUpdatedAt,0,9e15,0):0};
+}
+function mergeSyncStates(local,remote){
+  const tombstones={};
+  for(const source of [local.tombstones||{},remote?.tombstones||{}])for(const [key,time] of Object.entries(source)){const stamp=Number(time);if(key.length<=512&&Number.isFinite(stamp)&&stamp>0)tombstones[key]=Math.max(tombstones[key]||0,stamp);}
+  const byKey=new Map();
+  const consider=word=>{const key=wordKey(word),prior=byKey.get(key);if(!prior||wordTimestamp(word)>wordTimestamp(prior))byKey.set(key,word);};
+  (local.words||[]).forEach(consider);if(remote)(remote.words||[]).forEach(consider);
+  const mergedWords=[],seen=new Set();
+  const add=word=>{const key=wordKey(word);if(seen.has(key))return;seen.add(key);const chosen=byKey.get(key);if(!chosen||(tombstones[key]||0)>wordTimestamp(chosen))return;mergedWords.push(chosen);};
+  (local.words||[]).forEach(add);
+  if(remote)[...remote.words].sort((a,b)=>(Number(a.createdAt)||0)-(Number(b.createdAt)||0)).forEach(add);
+  const survivingKeys=new Set(mergedWords.map(wordKey));
+  const keptTombstones=Object.entries(tombstones).filter(([key])=>!survivingKeys.has(key)).sort((a,b)=>b[1]-a[1]).slice(0,5000);
+  const localSettings=stripGithubSettings(local.settings||{});
+  const remoteSettings=remote?stripGithubSettings(remote.settings||{}):null;
+  const localTime=Number(local.settingsUpdatedAt)||0,remoteTime=remote?Number(remote.settingsUpdatedAt)||0:0;
+  let settings={...localSettings};
+  if(remoteSettings&&remoteTime>localTime)settings={...remoteSettings};
+  for(const key of GITHUB_SETTING_KEYS)if(local.settings&&key in local.settings)settings[key]=local.settings[key];
+  const mergedActivity={...((local.activity)||{})};
+  if(remote)for(const [date,value] of Object.entries(remote.activity||{})){const current=mergedActivity[date]||{};mergedActivity[date]={reviews:Math.max(Number(current.reviews)||0,Number(value.reviews)||0),learned:Math.max(Number(current.learned)||0,Number(value.learned)||0)};}
+  return {version:1,words:mergedWords,settings,activity:mergedActivity,tombstones:Object.fromEntries(keptTombstones),settingsUpdatedAt:Math.max(localTime,remoteTime)};
+}
+function buildGithubSyncPayload(state){const payload=structuredClone(state);payload.settings=stripGithubSettings(payload.settings);return payload;}
+async function syncGitHub(){
+  const previousMeta=await getGithubMeta();
+  try{
+    const state=await getState(),settings=state.settings||{};
+    if(!settings.githubSyncEnabled)throw new Error('GitHub 同步未启用；当前只保存在本机');
+    const token=await getGithubToken();if(!token)throw new Error('请先保存 GitHub 同步 Token');
+    const repo=String(settings.githubSyncRepo||'').trim(),branch=String(settings.githubSyncBranch||'').trim(),path=githubPath(settings.githubSyncPath);
+    if(!githubRepoPattern.test(repo))throw new Error('请先在同步设置中填写有效的 GitHub 仓库（owner/repo）');
+    if(!githubBranchPattern.test(branch)||branch.includes('..'))throw new Error('请填写有效的 GitHub 分支名称');
+    if(!path)throw new Error('请填写有效的同步文件路径');
+    const repoInfo=await githubRepoInfo(repo,token);
+    const emptyRepo=Number(repoInfo.size)===0,writeBranch=emptyRepo&&branch===String(repoInfo.default_branch||'')?'':branch;
+    for(let attempt=0;attempt<3;attempt++){
+      const fetched=await githubReadFile(repo,branch,path,token);
+      let remote=null;
+      if(fetched){let raw;try{raw=JSON.parse(fetched.text);}catch{throw new Error('GitHub 同步文件不是有效的 JSON');}remote=cleanRemoteSyncState(raw);}
+      const merged=remote?mergeSyncStates(state,remote):state;
+      const payloadText=JSON.stringify(buildGithubSyncPayload(merged),null,2);
+      if(new TextEncoder().encode(payloadText).length>900*1024)throw new Error('同步数据超过当前版本约 900 KB 的限制，请先导出 JSON 备份或精简词库');
+      const written=await githubWriteFile(repo,writeBranch,path,payloadText,fetched?.sha||null,token);
+      if(written.ok){
+        const now=Date.now();
+        await chrome.storage.local.set({[STORAGE_KEY]:merged,[GITHUB_META_KEY]:{lastSyncAt:now,lastError:''}});
+        translationSettingsCache=undefined;
+        return {words:merged.words.length,lastSyncAt:now};
+      }
+      const conflict=written.status===409||(written.status===422&&!fetched);
+      if(conflict&&attempt<2)continue;
+      throw new Error(githubErrorMessage(written.status));
+    }
+    throw new Error('GitHub 同步冲突重试未成功，请稍后再试');
+  }catch(error){
+    try{await chrome.storage.local.set({[GITHUB_META_KEY]:{...previousMeta,lastError:str(error?.message||'同步失败',300)}});}catch(_){}
+    throw error;
+  }
+}
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   if(!message || typeof message!=='object')return;
   let job;
   if(message.type==='pv-data'){job=mutationQueue.then(()=>dataOperation(message.method,Array.isArray(message.args)?message.args:[]));mutationQueue=job.catch(()=>{});job=job.then(value=>({ok:true,value}));}
   else if(message.type==='translate')job=translate(message.text,message.source,message.target).then(text=>({ok:true,text}));
   else if(message.type==='lookup')job=lookup(message);
+  else if(message.type==='githubSync'){const task=mutationQueue.then(()=>syncGitHub());mutationQueue=task.catch(()=>{});job=task.then(value=>({ok:true,value}));}
   else if(message.type==='fetchTrack')job=allowedTrack(message.url)?fetchText(message.url).then(text=>({ok:true,text})):Promise.reject(new Error('不支持的字幕地址'));
-  else if(message.type==='openDashboard'){const hash=['#words','#review','#games','#stats','#translation','#settings'].includes(message.hash)?message.hash:'#words';job=chrome.tabs.create({url:chrome.runtime.getURL('dashboard.html')+hash}).then(()=>({ok:true}));}
+  else if(message.type==='openDashboard'){const hash=['#words','#review','#games','#stats','#translation','#sync','#settings'].includes(message.hash)?message.hash:'#words';job=chrome.tabs.create({url:chrome.runtime.getURL('dashboard.html')+hash}).then(()=>({ok:true}));}
   if(job){job.then(respond,error=>respond({ok:false,error:error?.message||'操作失败'}));return true;}
 });

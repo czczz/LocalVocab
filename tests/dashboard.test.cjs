@@ -20,7 +20,7 @@ let data = {version:1,words:[
   {id:'old',text:'journey',translation:'旅程',type:'word',tags:[],srs:{lastReview:1,due:1,repetitions:1}},
   {id:'new',text:'take off',translation:'起飞',sentence:'We take off soon.',type:'phrasal',tags:[],srs:{due:1,lastReview:0,repetitions:0}}
 ],settings:{dailyNew:1,reviewLimit:1},activity:{}};
-const calls = {reviews:0,activity:[],exports:0,imports:[],settings:[],keys:[],keyClears:0,keyConfigured:{},updates:[]};
+const calls = {reviews:0,activity:[],exports:0,imports:[],settings:[],keys:[],keyClears:0,keyConfigured:{},updates:[],githubTokens:[],githubKeyClears:0,githubConfigured:false,githubSyncCalls:0,githubLastSyncAt:0,githubLastError:''};
 const PV = {
   dateKey(t=Date.now()){const d=new Date(t);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;},
   getState:async()=>clone(data),
@@ -29,6 +29,10 @@ const PV = {
   translationStatus:async()=>({configured:Object.values(calls.keyConfigured).some(Boolean),providers:{...calls.keyConfigured}}),
   saveTranslationKey:async(provider,key)=>{calls.keys.push([provider,key]);calls.keyConfigured[provider]=true;return {configured:true,providers:{...calls.keyConfigured}};},
   clearTranslationKey:async provider=>{calls.keyClears++;delete calls.keyConfigured[provider];return {configured:Object.values(calls.keyConfigured).some(Boolean),providers:{...calls.keyConfigured}};},
+  githubSyncStatus:async()=>({configured:calls.githubConfigured,lastSyncAt:calls.githubLastSyncAt,lastError:calls.githubLastError}),
+  saveGithubToken:async token=>{calls.githubTokens.push(token);calls.githubConfigured=true;return {configured:true};},
+  clearGithubToken:async()=>{calls.githubKeyClears++;calls.githubConfigured=false;return {configured:false};},
+  syncGitHub:async()=>{calls.githubSyncCalls++;calls.githubLastSyncAt=1780000000000;return {words:data.words.length,lastSyncAt:calls.githubLastSyncAt};},
   dueWords:s=>s.words.filter(w=>w.srs.due!==null&&w.srs.due<=Date.now()),
   reviewWord:async(id,rating)=>{calls.reviews++;assert(['again','hard','good','easy','learned'].includes(rating));data.words.find(w=>w.id===id).srs.due=Date.now()+86400000;},
   recordActivity:async(kind,count)=>calls.activity.push([kind,count]),
@@ -42,12 +46,12 @@ class TestURL extends URL {}
 TestURL.createObjectURL=()=> 'blob:test';TestURL.revokeObjectURL=()=>{};
 const context=vm.createContext({window,document,location:{hash:'#words',href:'https://local/'},console,setTimeout(){},clearTimeout(){},URL:TestURL,Blob:TestBlob,Date});
 let source=fs.readFileSync(path.join(__dirname,'..','dashboard.js'),'utf8');
-source=source.replace(/\}\)\(\);\s*$/,`globalThis.test={renderWords,renderReview,renderGames,renderStats,renderSettings,startGame,rateWord,sourceUrl,refresh,exportJSON,exportCSV,importJSON,recordGame,saveVideoName,updateWordField,renderTranslationSettings,saveTranslationProviderKey,clearTranslationProviderKey,permissionPatternsForTranslation,saveTranslationSettings,renderPage,videoSource,videoGroups,filteredWords,copyText,copyWords,action,setWordFilters:(q='',d=false,f='all')=>{query=q;difficultOnly=d;filter=f;},setPage:p=>page=p,queue:()=>reviewQueue,override:x=>reviewOverride=x};})();`);
+source=source.replace(/\}\)\(\);\s*$/,`globalThis.test={renderWords,renderReview,renderGames,renderStats,renderSettings,startGame,rateWord,sourceUrl,refresh,exportJSON,exportCSV,importJSON,recordGame,saveVideoName,updateWordField,renderSyncSettings,saveGithubToken,clearGithubToken,syncGitHubNow,renderTranslationSettings,saveTranslationProviderKey,clearTranslationProviderKey,permissionPatternsForTranslation,saveTranslationSettings,renderPage,videoSource,videoGroups,filteredWords,copyText,copyWords,action,setWordFilters:(q='',d=false,f='all')=>{query=q;difficultOnly=d;filter=f;},setPage:p=>page=p,queue:()=>reviewQueue,override:x=>reviewOverride=x};})();`);
 vm.runInContext(source,context);
 (async()=>{
   const t=context.test;
   await t.refresh();
-  for(const method of ['renderWords','renderReview','renderGames','renderStats','renderSettings','renderTranslationSettings']){
+  for(const method of ['renderWords','renderReview','renderGames','renderStats','renderSettings','renderTranslationSettings','renderSyncSettings']){
     t[method]();assert(document.getElementById('app').innerHTML.length>200,method);
   }
   t.renderReview();assert.deepStrictEqual([...t.queue()],['old'],'per-round cap prioritizes due reviews');
@@ -141,5 +145,15 @@ vm.runInContext(source,context);
   await click({action:'clear-translation-key',provider:'deepseek'});assert.equal(calls.keyClears,1);assert.equal(deepInput.placeholder,'输入 API Key');assert(document.getElementById('toast').textContent.includes('已清除'));assert.equal(calls.keyConfigured.deepseek,undefined);
   const providerSelect=document.getElementById('translation-provider');providerSelect.value='google';await t.saveTranslationSettings();assert.deepStrictEqual(clone(calls.settings.at(-1)),{translationProvider:'google'});assert(document.getElementById('toast').textContent.includes('翻译设置已保存'));
   assert(fs.readFileSync(path.join(__dirname,'..','dashboard.html'),'utf8').includes('data-nav="translation"'),'translation menu is present in the sidebar');
-  console.log('PASS: dashboard routes, games, review quotas, timestamps, backups, video grouping/filtering, escaped titles, copied words, DeepSeek key settings, independent translation settings menu and six provider cards.');
+  data.settings={...data.settings,githubSyncEnabled:false,githubSyncRepo:'',githubSyncBranch:'main',githubSyncPath:'sync/localvocab.json'};calls.githubConfigured=false;await t.refresh();t.renderSyncSettings();
+  let syncHtml=document.getElementById('app').innerHTML;
+  assert(syncHtml.includes('同步设置'));assert(syncHtml.includes('GitHub 同步'));assert(syncHtml.includes('当前未启用'));assert(syncHtml.includes('data-action="save-sync-settings"'));assert(syncHtml.includes('data-action="sync-github" disabled'));assert(syncHtml.includes('data-action="clear-github-token" disabled'));assert(syncHtml.includes('Fine-grained Personal Access Token'));assert(syncHtml.includes('不需要在扩展中输入 GitHub 密码'));
+  await t.syncGitHubNow();assert.equal(calls.githubSyncCalls,0,'disabled sync does not call GitHub');assert(document.getElementById('toast').textContent.includes('未启用'));
+  const tokenInput=document.getElementById('github-sync-token');tokenInput.value='short';await t.saveGithubToken();assert.equal(calls.githubTokens.length,0);assert(document.getElementById('toast').textContent.includes('格式无效'));
+  tokenInput.value='  github_pat_1234567890abcdef  ';await t.saveGithubToken();assert.equal(calls.githubTokens.at(-1),'github_pat_1234567890abcdef');assert.equal(tokenInput.value,'');assert.equal(tokenInput.placeholder,'已保存，输入新 Token 可替换');assert.equal(calls.githubConfigured,true);assert(!JSON.stringify(calls.settings).includes('github_pat'),'GitHub tokens use the dedicated secret API');
+  data.settings.githubSyncEnabled=true;await t.refresh();context.location.hash='#sync';t.renderPage();syncHtml=document.getElementById('app').innerHTML;assert(syncHtml.includes('已启用'));assert(!syncHtml.includes('data-action="sync-github" disabled'));
+  await t.syncGitHubNow();assert.equal(calls.githubSyncCalls,1);assert(document.getElementById('toast').textContent.includes('GitHub 同步完成'));
+  await click({action:'clear-github-token'});assert.equal(calls.githubKeyClears,1);assert.equal(calls.githubConfigured,false);assert.equal(tokenInput.placeholder,'输入 fine-grained Personal Access Token');assert(document.getElementById('toast').textContent.includes('已清除'));
+  assert(fs.readFileSync(path.join(__dirname,'..','dashboard.html'),'utf8').includes('data-nav="sync"'),'sync menu is present in the sidebar');
+  console.log('PASS: dashboard routes, games, review quotas, timestamps, backups, video grouping/filtering, escaped titles, copied words, DeepSeek key settings, independent translation settings menu, six provider cards and optional GitHub sync UI.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
