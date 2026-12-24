@@ -8,7 +8,7 @@
   const dateAt = (n) => { const d = new Date(); d.setDate(d.getDate()+n); return PV.dateKey(d.getTime()); };
   let reviewOverride=null, gameScope='all', gameActive=false;
   let state = {words:[],settings:{},activity:{},version:1}, page='words', filter='all', query='', difficultOnly=false, selectedVideo='', editingVideo='', videoNameDraft='', renameBusy=false, translationKeyStatus={}, keyBusy=false, githubTokenConfigured=false, githubMeta={}, syncBusy=false, reviewQueue=[], game={};
-  const defaults = {sourceLang:'en',targetLang:'zh-CN',translationProvider:'google',openaiEndpoint:'https://api.openai.com/v1/chat/completions',openaiModel:'gpt-4o-mini',microsoftRegion:'',libreEndpoint:'https://libretranslate.com/translate',githubSyncEnabled:false,githubSyncRepo:'',githubSyncBranch:'main',githubSyncPath:'sync/localvocab.json',fontSize:24,subtitleColor:'#ffffff',translationColor:'#a7f3d0',subtitleBottom:12,cardTransparency:4,shadowing:false,smartPause:false,replayOnSave:true,replaySeconds:3,autoSlow:false,slowRate:0.75,slowLevels:['C1','C2'],dailyNew:20,reviewLimit:50,dailyGoal:10,cinema:false,hideXray:true,shortcuts:{toggle:'Alt+Shift+K',replay:'Alt+Shift+R',save:'Alt+Shift+S',nextWord:'Alt+Shift+ArrowRight',previousWord:'Alt+Shift+ArrowLeft',resume:'Alt+Shift+P'}};
+  const defaults = {sourceLang:'en',targetLang:'zh-CN',translationProvider:'google',openaiEndpoint:'https://api.openai.com/v1/chat/completions',openaiModel:'gpt-4o-mini',microsoftRegion:'',libreEndpoint:'https://libretranslate.com/translate',smartSentence:false,githubSyncEnabled:false,githubSyncRepo:'',githubSyncBranch:'main',githubSyncPath:'sync/localvocab.json',fontSize:24,subtitleColor:'#ffffff',translationColor:'#a7f3d0',subtitleBottom:12,cardTransparency:4,shadowing:false,smartPause:false,replayOnSave:true,replaySeconds:3,autoSlow:false,slowRate:0.75,slowLevels:['C1','C2'],dailyNew:20,reviewLimit:50,dailyGoal:10,cinema:false,hideXray:true,shortcuts:{toggle:'Alt+Shift+K',replay:'Alt+Shift+R',save:'Alt+Shift+S',nextWord:'Alt+Shift+ArrowRight',previousWord:'Alt+Shift+ArrowLeft',resume:'Alt+Shift+P'}};
   const types = {word:'单词',idiom:'习语',phrasal:'短语动词',collocation:'固定搭配'};
   const levelLabel = x => x ? esc(x) : '未分级';
   const words = () => Array.isArray(state.words) ? state.words : [];
@@ -178,7 +178,7 @@
   function renderTranslationSettings(){
     const current=state.settings.translationProvider||'google';
     const options=translationProviders.map(p=>`<option value="${esc(p.id)}" ${current===p.id?'selected':''}>${esc(p.name)}</option>`).join('');
-    app.innerHTML=heading('TRANSLATION SETTINGS','翻译设置','选择字幕和查词使用的翻译接口，并查看每个接口的地址、认证方式与费用说明。')+`<div class="settings-layout"><section class="panel wide"><div class="panel-title"><div><h2>当前翻译后端</h2><p class="subtext">保存后，未命中平台官方译文字幕的句子和单词查词会使用所选接口。</p></div></div><div class="translation-provider-bar"><label class="field">翻译后端<select id="translation-provider">${options}</select></label><button class="button primary" type="button" data-action="save-translation-settings">保存翻译设置</button></div><p class="help-note">翻译文本会发送到所选服务；API Key 只保存在本机扩展存储，不进入词库或 JSON 备份。自定义接口首次保存时会请求对应域名权限。</p></section><div class="wide translation-card-grid">${translationProviders.map(providerCard).join('')}</div><div class="wide save-bar"><p>修改翻译后端、接口地址或模型后，点击保存生效。</p><button class="button primary" type="button" data-action="save-translation-settings">保存翻译设置</button></div></div>`;
+    app.innerHTML=heading('TRANSLATION SETTINGS','翻译设置','选择字幕和查词使用的翻译接口，并查看每个接口的地址、认证方式与费用说明。')+`<div class="settings-layout"><section class="panel wide"><div class="panel-title"><div><h2>当前翻译后端</h2><p class="subtext">保存后，未命中平台官方译文字幕的句子和单词查词会使用所选接口。</p></div></div><div class="translation-provider-bar"><label class="field">翻译后端<select id="translation-provider">${options}</select></label><button class="button primary" type="button" data-action="save-translation-settings">保存翻译设置</button></div><p class="help-note">翻译文本会发送到所选服务；API Key 只保存在本机扩展存储，不进入词库或 JSON 备份。自定义接口首次保存时会请求对应域名权限。</p><label class="setting-toggle"><span>AI 智能断句<small>让当前 DeepSeek / OpenAI 兼容接口从前后字幕中提取包含目标词的完整句子；会增加一次 LLM 请求和少量费用。关闭或使用其他翻译接口时使用本地规则拼接。</small></span><input id="smart-sentence" type="checkbox" data-translation-setting="smartSentence" ${state.settings.smartSentence?'checked':''}></label></section><div class="wide translation-card-grid">${translationProviders.map(providerCard).join('')}</div><div class="wide save-bar"><p>修改翻译后端、接口地址或模型后，点击保存生效。</p><button class="button primary" type="button" data-action="save-translation-settings">保存翻译设置</button></div></div>`;
   }
   function updateTranslationKeyUI(provider){
     const meta=translationProviders.find(p=>p.id===provider);if(!meta)return;
@@ -211,7 +211,7 @@
   }
   function collectTranslationPatch(){
     const patch={translationProvider:document.getElementById('translation-provider')?.value||'google'};
-    app.querySelectorAll('[data-translation-setting]').forEach(el=>{patch[el.dataset.translationSetting]=el.value.trim();});
+    app.querySelectorAll('[data-translation-setting]').forEach(el=>{patch[el.dataset.translationSetting]=el.type==='checkbox'?!!el.checked:el.value.trim();});
     return patch;
   }
   function hostPatternForUrl(value){

@@ -176,5 +176,23 @@ const call=(method,...args)=>new Promise((resolve,reject)=>listener({type:'pv-da
   response=await syncNow();assert.equal(response.ok,false);assert.match(response.error,/未启用/);assert.equal(networkCalls,0,'disabled sync makes no GitHub requests');assert.match((await call('githubSyncStatus')).lastError,/未启用/);
   await call('saveSettings',{githubSyncEnabled:true});githubMocks(null,'sha',false);githubPut=null;response=await syncNow();assert.equal(response.ok,false);assert.match(response.error,/私有仓库/);assert.equal(githubPut,null,'public repositories are rejected');
   await call('clearGithubToken');assert.equal((await call('githubSyncStatus')).configured,false);assert.equal(store.localvocabGithubSyncToken,undefined);
-  console.log('PASS: default state, 30 concurrent saves, deduplication, SRS, learned exclusion, activity, validation, backup roundtrip, tags, deletion, dictionary fallback, six translation providers, secret isolation, optional GitHub sync and merge/tombstone handling');
+  await call('saveSettings',{translationProvider:'deepseek',smartSentence:true});
+  const smartBodies=[];
+  context.fetch=async(url,options={})=>{
+    const value=String(url);
+    if(value==='https://api.deepseek.com/chat/completions'){
+      const body=JSON.parse(options.body);smartBodies.push(body);
+      const isSentence=String(body.messages?.[0]?.content||'').includes('extract one complete spoken sentence');
+      return {ok:true,status:200,text:async()=>JSON.stringify({choices:[{message:{content:isSentence?'I also injured myself a couple of weeks ago.':'受伤'}}]})};
+    }
+    throw Error('Unexpected lookup request '+value);
+  };
+  const smartLookup=await new Promise(resolve=>listener({type:'lookup',text:'injured',source:'en',target:'zh-CN',sentenceWindow:'some words before injured myself and some words after',activeSentence:'some words before injured myself'},{},resolve));
+  assert.equal(smartLookup.ok,true);assert.equal(smartLookup.sentence,'I also injured myself a couple of weeks ago.');assert.equal(smartLookup.translation,'受伤');
+  const sentenceRequest=smartBodies.find(body=>String(body.messages?.[0]?.content||'').includes('extract one complete spoken sentence'));
+  assert.ok(sentenceRequest,'AI sentence extraction is called for a lookup');assert.equal(sentenceRequest.model,'deepseek-flash');assert.deepEqual(sentenceRequest.thinking,{type:'disabled'});assert.equal(sentenceRequest.max_tokens,300);assert.match(sentenceRequest.messages[1].content,/Target expression: injured/);assert.match(sentenceRequest.messages[1].content,/Nearby transcript/);
+  await call('saveSettings',{smartSentence:false});
+  const normalLookup=await new Promise(resolve=>listener({type:'lookup',text:'injured',source:'en',target:'zh-CN',sentenceWindow:'some window',activeSentence:'some target'},{},resolve));
+  assert.equal(normalLookup.ok,true);assert.equal(normalLookup.sentence||'','','smart sentence extraction is skipped when disabled');
+  console.log('PASS: default state, 30 concurrent saves, deduplication, SRS, learned exclusion, activity, validation, backup roundtrip, tags, deletion, dictionary fallback, six translation providers, secret isolation, optional GitHub sync and AI sentence extraction');
 })().catch(e=>{console.error(e);process.exitCode=1;});

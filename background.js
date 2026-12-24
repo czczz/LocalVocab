@@ -39,7 +39,7 @@ function cleanSettings(patch,old) {
   if(typeof patch.githubSyncRepo==='string'){const value=patch.githubSyncRepo.trim();if(!value||githubRepoPattern.test(value))result.githubSyncRepo=value;}
   if(typeof patch.githubSyncBranch==='string'){const value=patch.githubSyncBranch.trim();if(githubBranchPattern.test(value)&&!value.includes('..'))result.githubSyncBranch=value;}
   if(typeof patch.githubSyncPath==='string'){const value=githubPath(patch.githubSyncPath);if(value)result.githubSyncPath=value;}
-  for (const k of ['shadowing','smartPause','replayOnSave','autoSlow','cinema','hideXray']) if(k in patch) result[k]=!!patch[k];
+  for (const k of ['shadowing','smartPause','replayOnSave','autoSlow','cinema','hideXray','smartSentence']) if(k in patch) result[k]=!!patch[k];
   for (const [k,min,max] of [['fontSize',12,64],['subtitleBottom',0,70],['cardTransparency',0,100],['replaySeconds',2,8],['slowRate',.5,.9],['dailyNew',0,500],['reviewLimit',1,1000],['dailyGoal',1,1000]]) if(k in patch) result[k]=bounded(patch[k],min,max,old[k]);
   for (const k of ['subtitleColor','translationColor']) if(/^#[a-f\d]{6}$/i.test(patch[k]||'')) result[k]=patch[k];
   if ('toolbarPosition' in patch) {
@@ -132,7 +132,7 @@ chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&change
 async function currentTranslationSettings(){
   if(!translationSettingsCache){
     const st=(await getState()).settings||{};
-    translationSettingsCache={provider:st.translationProvider||'google',openaiEndpoint:st.openaiEndpoint||PV.DEFAULTS.openaiEndpoint,openaiModel:st.openaiModel||PV.DEFAULTS.openaiModel,microsoftRegion:st.microsoftRegion||'',libreEndpoint:st.libreEndpoint||PV.DEFAULTS.libreEndpoint};
+    translationSettingsCache={provider:st.translationProvider||'google',smartSentence:!!st.smartSentence,openaiEndpoint:st.openaiEndpoint||PV.DEFAULTS.openaiEndpoint,openaiModel:st.openaiModel||PV.DEFAULTS.openaiModel,microsoftRegion:st.microsoftRegion||'',libreEndpoint:st.libreEndpoint||PV.DEFAULTS.libreEndpoint};
   }
   return translationSettingsCache;
 }
@@ -238,16 +238,49 @@ async function translate(text,source,target){
   if(cache.size>1500)cache.delete(cache.keys().next().value);
   cache.set(key,result);return result;
 }
+function cleanSmartSentence(value,target){
+  let text=String(value||'').replace(/\s+/g,' ').trim();
+  text=text.replace(/^["“”'‘’]+|["“”'‘’]+$/g,'').trim();
+  if(!text||text.length>500)return '';
+  if(!text.toLocaleLowerCase().includes(String(target||'').toLocaleLowerCase()))return '';
+  return text;
+}
+async function extractSmartSentence(windowText,activeText,word){
+  const cfg=await currentTranslationSettings();
+  if(!cfg.smartSentence||!['deepseek','openai'].includes(cfg.provider))return '';
+  const transcript=str(windowText,1600).trim(),active=str(activeText,400).trim(),target=str(word,200).trim();
+  if(!transcript||!target)return '';
+  const system=`You extract one complete spoken sentence from auto-generated video captions that may have no punctuation. The target expression was clicked in the current caption segment. Find the sentence containing that expression and return only that sentence in the original language. Restore punctuation if needed, but do not translate, summarize, rewrite, add notes, or add surrounding quotes. Use the nearby transcript for context. Ignore sound-effect markers such as [Music] and [Applause] at sentence boundaries. If the target appears more than once, use the occurrence in the current caption segment. Limit the result to one sentence.`;
+  const user=`Target expression: ${target}\nCurrent caption segment: ${active}\nNearby transcript:\n${transcript}`;
+  const messages=[{role:'system',content:system},{role:'user',content:user}];
+  let raw,label;
+  if(cfg.provider==='deepseek'){
+    const secret=await getTranslationSecret('deepseek');if(!secret)return '';
+    label='DeepSeek';
+    raw=await translationFetch('https://api.deepseek.com/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${secret}`},body:JSON.stringify({model:'deepseek-flash',thinking:{type:'disabled'},messages,temperature:0.1,max_tokens:300,stream:false})},label);
+  }else{
+    if(!cfg.openaiEndpoint||!cfg.openaiModel)return '';
+    const secret=await getTranslationSecret('openai'),headers={'Content-Type':'application/json'};if(secret)headers.Authorization=`Bearer ${secret}`;
+    const payload={model:cfg.openaiModel,messages,temperature:0.1,max_tokens:300,stream:false};
+    let host='';try{host=new URL(cfg.openaiEndpoint).hostname;}catch{return '';}
+    if(host==='api.deepseek.com')payload.thinking={type:'disabled'};
+    label='OpenAI 兼容 API';raw=await translationFetch(cfg.openaiEndpoint,{method:'POST',headers,body:JSON.stringify(payload)},label);
+  }
+  const data=parseTranslationJson(raw,label),result=data?.choices?.[0]?.message?.content;
+  return cleanSmartSentence(result,target);
+}
 async function lookup(message){
   const text=str(message.text,200).trim();if(!text)throw new Error('请选择单词');
   let phonetic='',synonyms=[],definition='',translationError='';
   const translationJob=translate(text,message.source,message.target).catch(error=>{translationError=error?.message||'';return '';});
+  const sentenceJob=message.sentenceWindow&&message.activeSentence?extractSmartSentence(message.sentenceWindow,message.activeSentence,text).catch(()=> ''):Promise.resolve('');
   const dictionaryJob=(async()=>{if((message.source||'en').startsWith('en') && !/\s/.test(text))try{
     const entries=JSON.parse(await fetchText(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(text)}`));const entry=entries[0];phonetic=entry?.phonetic||entry?.phonetics?.find(x=>x.text)?.text||'';synonyms=[...new Set((entry?.meanings||[]).flatMap(m=>[...(m.synonyms||[]),...(m.definitions||[]).flatMap(d=>d.synonyms||[])]))].slice(0,8);definition=entry?.meanings?.[0]?.definitions?.[0]?.definition||'';
   }catch{/* A failed dictionary does not discard a usable translation. */}})();
   const [translated]=await Promise.all([translationJob,dictionaryJob]);
   if(!translated&&!definition)throw new Error(translationError||'翻译和词典暂不可用；仍可收藏原文，稍后编辑释义');
-  return {ok:true,text,translation:translated||`[英文释义 · 翻译不可用] ${definition}`,phonetic,level:(message.source||'en').startsWith('en')?(globalThis.PV_CEFR?.[text.toLowerCase()]||''):'',synonyms,type:/\s/.test(text)?'collocation':'word'};
+  const smartSentence=await sentenceJob;
+  return {ok:true,text,translation:translated||`[英文释义 · 翻译不可用] ${definition}`,phonetic,level:(message.source||'en').startsWith('en')?(globalThis.PV_CEFR?.[text.toLowerCase()]||''):'',synonyms,type:/\s/.test(text)?'collocation':'word',sentence:smartSentence||''};
 }
 function allowedTrack(raw){try{const u=new URL(raw);if(u.protocol!=='https:')return false;const hosts=['youtube.com','netflix.com','nflxvideo.net','primevideo.com','amazon.com','amazon.co.uk','amazon.de','pv-cdn.net'];return hosts.some(h=>u.hostname===h||u.hostname.endsWith('.'+h));}catch{return false;}}
 function encodeBase64Utf8(text){const bytes=new TextEncoder().encode(text);let binary='';for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));return btoa(binary);}

@@ -297,6 +297,24 @@
     }
     return merged.trim();
   }
+  function sentenceWindow(context, timeline = cues, maxChars = 1400) {
+    if (!context || context.dom || !Array.isArray(timeline) || !timeline.length) return '';
+    let index = timeline.findIndex(cue => cue === context);
+    if (index < 0) index = timeline.findIndex(cue => cue.text === context.text && Math.abs(cue.start - context.start) < 0.05);
+    if (index < 0) return '';
+    let start = index, end = index, total = clean(timeline[index].text).length;
+    for (let count = 0; count < 3 && start > 0; count++) {
+      const length = clean(timeline[start - 1].text).length;
+      if (total + length > maxChars) break;
+      start--; total += length;
+    }
+    for (let count = 0; count < 3 && end < timeline.length - 1; count++) {
+      const length = clean(timeline[end + 1].text).length;
+      if (total + length > maxChars) break;
+      end++; total += length;
+    }
+    return timeline.slice(start, end + 1).map(cue => clean(cue.text)).join(' ');
+  }
   function parseCaptions(text) {
     if (typeof text !== 'string' || text.length > 4 * 1024 * 1024) return [];
     const trimmed = text.replace(/^\uFEFF/, '').trim(); const result = [];
@@ -484,20 +502,24 @@
     text = clean(text).slice(0, 200); if (!text || !context) return;
     if (index >= 0) selectWord(index);
     const request = ++lookupVersion; lookupBusy = true; const sentence = sentenceContext(context);
+    const useSmartSentence = !!(settings.smartSentence && ['deepseek','openai'].includes(settings.translationProvider) && !context.dom && cues.length && !terminal(sentence));
+    const windowText = useSmartSentence ? sentenceWindow(context) : '';
     selection = { text, translation: '', phonetic: '', level: settings.sourceLang.startsWith('en') ? (globalThis.PV_CEFR?.[text.toLowerCase()] || '') : '', synonyms: [], type: inferType(text), sentence, url: location.href, videoTitle: typeof document.title === 'string' ? document.title.replace(/\s+(?:-\s*YouTube|\|\s*(?:Netflix|Prime Video))\s*$/i, '').trim().slice(0, 300) : '', time: Math.max(0, context.start), language: settings.sourceLang };
     if (popup.hidden) restorePopupPlayback = !!video && !video.paused; if (video) video.pause();
     popupWord.textContent = text; popupMeta.textContent = '查词中…'; popupTranslation.textContent = ''; popupSynonyms.textContent = ''; popupContext.textContent = sentence; popup.hidden = false; saveButton.disabled = false; saveButton.textContent = savedTexts.has(normalize(text)) ? '✓ 已保存' : '＋ 保存';
     positionCard();
     const saved = words.find(w => normalize(w.text) === normalize(text) && (!w.language || w.language === settings.sourceLang));
-    const result = await message({ type: 'lookup', text, source: settings.sourceLang, target: settings.targetLang });
+    const result = await message({ type: 'lookup', text, source: settings.sourceLang, target: settings.targetLang, sentenceWindow: windowText, activeSentence: context.text });
     if (request !== lookupVersion) return;
     lookupBusy = false;
     if (result.ok) {
-      selection = { ...selection, translation: String(result.translation || ''), phonetic: String(result.phonetic || ''), level: String(saved?.level || result.level || ''), synonyms: Array.isArray(result.synonyms) ? result.synonyms.map(String).slice(0, 20) : [], type: ['word', 'idiom', 'phrasal', 'collocation'].includes(result.type) && !((result.type === 'word' && selection.type !== 'word') || (result.type === 'collocation' && ['idiom', 'phrasal'].includes(selection.type))) ? result.type : selection.type };
+      const smartSentence = typeof result.sentence === 'string' && result.sentence.trim() ? result.sentence.trim().slice(0, 500) : '';
+      selection = { ...selection, ...(smartSentence ? { sentence: smartSentence } : {}), translation: String(result.translation || ''), phonetic: String(result.phonetic || ''), level: String(saved?.level || result.level || ''), synonyms: Array.isArray(result.synonyms) ? result.synonyms.map(String).slice(0, 20) : [], type: ['word', 'idiom', 'phrasal', 'collocation'].includes(result.type) && !((result.type === 'word' && selection.type !== 'word') || (result.type === 'collocation' && ['idiom', 'phrasal'].includes(selection.type))) ? result.type : selection.type };
     } else if (saved) selection = { ...selection, translation: saved.translation || '', phonetic: saved.phonetic || '', level: saved.level || '', synonyms: saved.synonyms || [], type: saved.type || selection.type };
     popupMeta.textContent = [selection.phonetic, selection.level ? `${selection.level}${saved?.level ? '' : '（参考）'}` : '', ({ word: '单词', idiom: '习语', phrasal: '动词短语', collocation: '搭配' })[selection.type]].filter(Boolean).join(' · ');
     popupTranslation.textContent = selection.translation || (result.ok ? '暂无释义，可保存原文' : `查词失败：${String(result.error || '网络不可用').slice(0, 180)}。仍可保存原文。`);
     popupSynonyms.textContent = selection.synonyms.length ? `近义：${selection.synonyms.join(' · ')}` : '';
+    popupContext.textContent = selection.sentence;
     positionCard();
     updateSlow(active);
   }

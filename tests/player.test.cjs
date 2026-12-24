@@ -22,11 +22,11 @@ class Element {
   getBoundingClientRect() { return { left: 0, bottom: 600, width: 1000, height: 600 }; }
   querySelectorAll(selector) { const found = []; const visit = node => { for (const child of node.children || []) { if (child.tagName === 'INPUT' && (!selector.includes(':checked') || child.checked)) found.push(child); visit(child); } }; visit(this); return found; }
 }
-function setup(onTranslate) {
+function setup(onTranslate, onLookup) {
   const sent = [], root = new Element('html'); let lookupType = 'word';
   const document = { documentElement: root, fullscreenElement: null, createElement: tag => new Element(tag), createTextNode: text => ({ textContent: text }), querySelectorAll: () => [], addEventListener() {}, hidden: false };
   const window = { innerHeight: 800, PV: { getState: async () => ({ settings: {}, words: [] }), saveSettings: async () => {}, addWord: async () => {} }, addEventListener() {}, postMessage() {}, getSelection: () => null };
-  const context = { window, document, chrome: { runtime: { getURL: x => x, sendMessage(payload, callback) { sent.push(payload); if (payload.type === 'translate' && onTranslate) return onTranslate(payload, callback); callback(payload.type === 'fetchTrack' ? { ok: true, text: 'WEBVTT\n\n00:00.000 --> 00:04.000\n官方译文\n' } : { ok: true, text: '翻译', translation: '释义', level: 'C1', type: lookupType }); } }, storage: { onChanged: { addListener() {} } } }, location: { href: 'https://www.youtube.com/watch?v=test', origin: 'https://www.youtube.com' }, console, Intl, URL, Map, Set, Promise, performance: { now: () => 10000 }, MutationObserver: class { observe() {} }, setInterval() {}, setTimeout() {}, clearTimeout() {}, DOMParser: class { parseFromString(text) { return { body: { textContent: text.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&') } }; } } };
+  const context = { window, document, chrome: { runtime: { getURL: x => x, sendMessage(payload, callback) { sent.push(payload); if (payload.type === 'translate' && onTranslate) return onTranslate(payload, callback); if (payload.type === 'lookup' && onLookup) return onLookup(payload, callback); callback(payload.type === 'fetchTrack' ? { ok: true, text: 'WEBVTT\n\n00:00.000 --> 00:04.000\n官方译文\n' } : { ok: true, text: '翻译', translation: '释义', level: 'C1', type: lookupType }); } }, storage: { onChanged: { addListener() {} } } }, location: { href: 'https://www.youtube.com/watch?v=test', origin: 'https://www.youtube.com' }, console, Intl, URL, Map, Set, Promise, performance: { now: () => 10000 }, MutationObserver: class { observe() {} }, setInterval() {}, setTimeout() {}, clearTimeout() {}, DOMParser: class { parseFromString(text) { return { body: { textContent: text.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&') } }; } } };
   window.history = { state: null, replaceState(state, title, url) { context.location.href = url; } };
   const exports = `window.TEST={captureSceneTime,applySceneTime,parseCaptions,groupSentences,sentenceContext,clock,tokenize,matchesShortcut,attachVideo,updateSlow,restoreRate,setTimeline,hasLearningChallenge,shouldPause,boundedPosition,positionWidget,cardPlacement,positionCard,applySettings,applyCardTransparency,cardTransparencyInput,cardTransparencyValue,shell,popup,dragHandle,widget,selectTargetTrack,translate,lookup,tick,inferType, setSettings:s=>{settings={...defaults,...s}},setWords:w=>words=w,setTracks:t=>tracks=t,setLastTime:t=>lastTime=t,getSelection:()=>selection,targetText:()=>targetLine.textContent,saveSelection,setTargetCues:c=>targetCues=c,popupOpen:()=>!popup.hidden,contextText:()=>popupContext.textContent,captionText:()=>sourceLine.childNodes.map(n=>n.textContent).join(''),captionVisible:()=>!subtitle.hidden};`;
   const source = fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8').replace(/\}\)\(\);\s*$/, exports + '})();');
@@ -83,6 +83,23 @@ async function main() {
     const full = 'This is a very long sentence that continues across multiple captions.';
     assert.equal(sentenceSetup.t.getSelection().sentence, full);
     assert.equal(sentenceSetup.t.contextText(), full);
+  });
+  let smartLookupPayload = null;
+  const smartSetup = setup(undefined, (payload, reply) => { smartLookupPayload = payload; reply({ ok: true, text: 'injured', translation: '受伤', sentence: 'I also injured myself a couple of weeks ago.' }); });
+  await new Promise(resolve => setImmediate(resolve));
+  const smartSettings = { sourceLang: 'en', targetLang: 'zh-CN', translationProvider: 'deepseek', smartSentence: true };
+  smartSetup.window.PV.getState = async () => ({ settings: smartSettings, words: [] });
+  smartSetup.t.setSettings(smartSettings);
+  const smartTimeline = [{ start: 0, end: 2, text: 'as some of you might know' }, { start: 2, end: 4, text: 'I also injured myself' }, { start: 4, end: 6, text: 'a couple of weeks ago' }];
+  smartSetup.t.setTimeline(smartTimeline, 'test', 'test');
+  await smartSetup.t.lookup('injured', -1, smartTimeline[1]);
+  test('AI sentence extraction sends nearby captions and uses the returned sentence', () => {
+    assert(smartLookupPayload);
+    assert(smartLookupPayload.sentenceWindow.includes('as some of you might know'));
+    assert(smartLookupPayload.sentenceWindow.includes('a couple of weeks ago'));
+    assert.equal(smartLookupPayload.activeSentence, 'I also injured myself');
+    assert.equal(smartSetup.t.getSelection().sentence, 'I also injured myself a couple of weeks ago.');
+    assert.equal(smartSetup.t.contextText(), 'I also injured myself a couple of weeks ago.');
   });
   test('local phrase recognition and category inference', () => { assert(t.tokenize('Please look forward to it.').some(p => p.phrase && p.text === 'look forward to')); assert.equal(t.inferType('look forward to'), 'phrasal'); assert.equal(t.inferType('by the way'), 'idiom'); });
   test('shortcut modifiers match exactly', () => { assert(t.matchesShortcut({ altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, key: 'R' }, 'Alt+Shift+R')); assert(!t.matchesShortcut({ altKey: true, shiftKey: true, ctrlKey: true, metaKey: false, key: 'R' }, 'Alt+Shift+R')); });
