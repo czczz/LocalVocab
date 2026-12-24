@@ -62,6 +62,18 @@ async function main() {
     assert.equal(t.sentenceContext(mixed[0], mixed), 'Starts here and ends.');
     assert.equal(t.sentenceContext({ start: 0, end: Infinity, text: 'DOM caption only', dom: true }, mixed), 'DOM caption only');
   });
+  test('long ASR caption segments are not merged into paragraphs', () => {
+    const long = "as some of you might know I also injured myself a couple of weeks ago and it has really tested my patience as someone who likes to be very active it's been a bit of a struggle to accept that I do just need to slow down";
+    assert(long.length >= 140);
+    const timeline = [{ start: 0, end: 8, text: long }, { start: 8, end: 16, text: 'but I think the best part of having to slow down is that you are forced to find new activities to do' }];
+    assert.equal(t.sentenceContext(timeline[0], timeline), long);
+    const timed = [{ start: 0, end: 8, text: 'Short auto caption line' }, { start: 8, end: 10, text: 'next continuation words' }];
+    assert.equal(t.sentenceContext(timed[0], timed), 'Short auto caption line');
+    const short = [{ start: 0, end: 3, text: 'A short unfinished fragment' }, { start: 3, end: 8, text: 'that continues with a fairly long clause without any punctuation at all and keeps going until the context budget is reached' }, { start: 8, end: 10, text: 'and still continues with even more words' }];
+    const result = t.sentenceContext(short[0], short);
+    assert(result.length <= 240);
+    assert(result.startsWith('A short unfinished fragment'));
+  });
   const sentenceSetup = setup(); await new Promise(resolve => setImmediate(resolve));
   sentenceSetup.window.PV.getState = async () => ({ settings: { sourceLang: 'en', targetLang: 'zh-CN' }, words: [] });
   const sentenceTimeline = [{ start: 0, end: 2, text: 'This is a very long' }, { start: 2, end: 4, text: 'sentence that continues' }, { start: 4, end: 5, text: 'across multiple captions.' }];

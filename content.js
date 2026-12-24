@@ -273,7 +273,10 @@
     if (index < 0) index = timeline.findIndex(cue => cue.text === context.text && Math.abs(cue.start - context.start) < 0.05);
     if (index < 0) return base;
     let start = index, end = index, merged = base, startTime = timeline[index].start, endTime = timeline[index].end;
-    const maxGap = 2, maxDuration = 45, maxChars = 600;
+    const maxGap = 2, maxDuration = 16, maxChars = 240;
+    // Auto-generated captions often contain several spoken sentences without
+    // punctuation. A long segment is already useful context; do not grow it into a paragraph.
+    if (base.length >= 140 || endTime - startTime >= 7) return merged.trim();
     while (start > 0) {
       const previous = timeline[start - 1], current = timeline[start];
       if (current.start - previous.end > maxGap || terminal(previous.text)) break;
